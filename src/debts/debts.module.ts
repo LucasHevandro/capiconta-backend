@@ -3,11 +3,13 @@ import { AccountsModule } from '../accounts/accounts.module';
 import { CategoriesModule } from '../categories/categories.module';
 import { DebtsController } from './debts.controller';
 import { DebtsService } from './debts.service';
+import { DebtPaymentsController } from './debt-payments.controller';
+import { DebtPaymentsService } from './debt-payments.service';
 
 @Module({
   imports: [AccountsModule, CategoriesModule],
-  controllers: [DebtsController],
-  providers: [DebtsService],
+  controllers: [DebtsController, DebtPaymentsController],
+  providers: [DebtsService, DebtPaymentsService],
   exports: [DebtsService],
 })
 export class DebtsModule { }
