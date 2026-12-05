@@ -1,0 +1,230 @@
+// prisma/schema.prisma
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─────────────────────────── Usuário e autenticação
+
+model User {
+  id           String   @id @default(uuid())
+  name         String
+  email        String   @unique
+  passwordHash String?  @map("password_hash") // null quando entrou só com Google
+  googleId     String?  @unique @map("google_id")
+  avatarUrl    String?  @map("avatar_url")
+  salaryDay    Int?     @map("salary_day")    // dia que começa o "mês financeiro" (1–28)
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  accounts            Account[]
+  categories          Category[]
+  transactions        Transaction[]
+  recurrences         Recurrence[]
+  debts               Debt[]
+  passwordResetTokens PasswordResetToken[]
+
+  @@map("users")
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid())
+  userId    String    @map("user_id")
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at")
+  usedAt    DateTime? @map("used_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("password_reset_tokens")
+}
+
+// ─────────────────────────── Contas e categorias
+
+enum AccountType {
+  CHECKING // conta corrente
+  SAVINGS  // poupança
+  CASH     // dinheiro / carteira
+  WALLET   // conta digital, vale etc.
+}
+
+model Account {
+  id             String      @id @default(uuid())
+  userId         String      @map("user_id")
+  name           String
+  type           AccountType @default(CHECKING)
+  initialBalance Decimal     @default(0) @map("initial_balance") @db.Decimal(14, 2)
+  archived       Boolean     @default(false)
+  createdAt      DateTime    @default(now()) @map("created_at")
+  updatedAt      DateTime    @updatedAt @map("updated_at")
+
+  user              User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions      Transaction[] @relation("TransactionAccount")
+  transfersReceived Transaction[] @relation("TransactionDestination")
+  recurrences       Recurrence[]
+
+  @@index([userId])
+  @@map("accounts")
+}
+
+enum CategoryKind {
+  INCOME
+  EXPENSE
+}
+
+model Category {
+  id        String       @id @default(uuid())
+  userId    String       @map("user_id")
+  name      String
+  kind      CategoryKind
+  color     String?      // hex, para os gráficos
+  icon      String?
+  archived  Boolean      @default(false)
+  createdAt DateTime     @default(now()) @map("created_at")
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions Transaction[]
+  recurrences  Recurrence[]
+
+  @@unique([userId, name, kind])
+  @@map("categories")
+}
+
+// ─────────────────────────── Lançamentos
+
+enum TransactionType {
+  INCOME
+  EXPENSE
+  TRANSFER
+}
+
+model Transaction {
+  id          String          @id @default(uuid())
+  userId      String          @map("user_id")
+  type        TransactionType
+  amount      Decimal         @db.Decimal(14, 2) // sempre positivo; o tipo diz o sinal
+  description String
+  date        DateTime        @db.Date
+  paid        Boolean         @default(true)     // false = previsto, ainda não aconteceu
+  notes       String?
+
+  accountId            String  @map("account_id")
+  destinationAccountId String? @map("destination_account_id") // só TRANSFER
+  categoryId           String? @map("category_id")            // null em TRANSFER
+
+  recurrenceId   String? @map("recurrence_id")
+  referenceMonth String? @map("reference_month") // "2026-12": de qual mês da recorrência
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user               User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account            Account      @relation("TransactionAccount", fields: [accountId], references: [id])
+  destinationAccount Account?     @relation("TransactionDestination", fields: [destinationAccountId], references: [id])
+  category           Category?    @relation(fields: [categoryId], references: [id])
+  recurrence         Recurrence?  @relation(fields: [recurrenceId], references: [id], onDelete: SetNull)
+  debtPayment        DebtPayment?
+
+  @@unique([recurrenceId, referenceMonth]) // não lança a mesma conta fixa duas vezes no mês
+  @@index([userId, date])
+  @@index([accountId])
+  @@index([categoryId])
+  @@map("transactions")
+}
+
+// ─────────────────────────── Contas fixas e recorrentes
+
+model Recurrence {
+  id          String          @id @default(uuid())
+  userId      String          @map("user_id")
+  type        TransactionType // INCOME ou EXPENSE
+  description String
+  amount      Decimal         @db.Decimal(14, 2)
+  variable    Boolean         @default(false)      // valor varia (energia): previsão usa média
+  dayOfMonth  Int             @map("day_of_month") // 1–31; meses curtos caem no último dia
+  startDate   DateTime        @map("start_date") @db.Date
+  endDate     DateTime?       @map("end_date") @db.Date
+  active      Boolean         @default(true)
+  accountId   String          @map("account_id")
+  categoryId  String?         @map("category_id")
+  createdAt   DateTime        @default(now()) @map("created_at")
+  updatedAt   DateTime        @updatedAt @map("updated_at")
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account      Account       @relation(fields: [accountId], references: [id])
+  category     Category?     @relation(fields: [categoryId], references: [id])
+  transactions Transaction[]
+
+  @@index([userId])
+  @@map("recurrences")
+}
+
+// ─────────────────────────── Dívidas
+
+enum DebtKind {
+  CREDIT_CARD   // rotativo / fatura em atraso
+  PERSONAL_LOAN // empréstimo pessoal
+  PAYROLL_LOAN  // consignado
+  FINANCING     // financiamento (carro, imóvel)
+  OVERDRAFT     // cheque especial
+  OTHER
+}
+
+enum DebtStatus {
+  ACTIVE
+  PAID_OFF
+  RENEGOTIATED
+}
+
+model Debt {
+  id                    String     @id @default(uuid())
+  userId                String     @map("user_id")
+  name                  String
+  kind                  DebtKind
+  creditor              String?                                                   // banco / financeira
+  status                DebtStatus @default(ACTIVE)
+  originalAmount        Decimal?   @map("original_amount") @db.Decimal(14, 2)
+  currentBalance        Decimal    @map("current_balance") @db.Decimal(14, 2)    // atualizado a cada pagamento
+  monthlyRate           Decimal    @map("monthly_rate") @db.Decimal(7, 4)         // 0.0450 = 4,5% a.m.
+  installmentAmount     Decimal    @map("installment_amount") @db.Decimal(14, 2)  // parcela ou mínimo
+  totalInstallments     Int?       @map("total_installments")
+  remainingInstallments Int?       @map("remaining_installments")
+  dueDay                Int        @map("due_day")
+  startDate             DateTime?  @map("start_date") @db.Date
+  paidOffAt             DateTime?  @map("paid_off_at")
+  createdAt             DateTime   @default(now()) @map("created_at")
+  updatedAt             DateTime   @updatedAt @map("updated_at")
+
+  user     User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  payments DebtPayment[]
+
+  @@index([userId, status])
+  @@map("debts")
+}
+
+model DebtPayment {
+  id            String   @id @default(uuid())
+  debtId        String   @map("debt_id")
+  transactionId String   @unique @map("transaction_id") // o lançamento de saída que pagou
+  amount        Decimal  @db.Decimal(14, 2)
+  interest      Decimal  @db.Decimal(14, 2)             // parte que foi juros
+  principal     Decimal  @db.Decimal(14, 2)             // parte que abateu o saldo (pode ser negativa)
+  balanceAfter  Decimal  @map("balance_after") @db.Decimal(14, 2)
+  extra         Boolean  @default(false)                 // amortização além da parcela
+  paidAt        DateTime @map("paid_at") @db.Date
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  debt        Debt        @relation(fields: [debtId], references: [id], onDelete: Cascade)
+  transaction Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+
+  @@index([debtId, paidAt])
+  @@map("debt_payments")
+}
