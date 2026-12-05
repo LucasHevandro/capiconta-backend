@@ -59,7 +59,7 @@ async function registerUser(overrides: Record<string, unknown> = {}) {
     return { email: payload.email, body: res.body as AuthBody };
 }
 
-async function login(email: string, password = PASSWORD) {
+function login(email: string, password = PASSWORD) {
     return post('/auth/login').send({ email, password });
 }
 

@@ -15,6 +15,7 @@ import { CardsModule } from './cards/cards.module';
 import { BudgetsModule } from './budgets/budgets.module';
 import { GoalsModule } from './goals/goals.module';
 import { OverviewModule } from './overview/overview.module';
+import { HealthModule } from './health/health.module';
 
 @Module({
   imports: [
@@ -33,6 +34,7 @@ import { OverviewModule } from './overview/overview.module';
     BudgetsModule,
     GoalsModule,
     OverviewModule,
+    HealthModule,
   ],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
 })
