@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
     BadRequestException,
     ConflictException,
@@ -8,20 +9,30 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AccountsService } from '../accounts/accounts.service';
 import { CategoriesService } from '../categories/categories.service';
 import {
+    AccountType,
     CategoryKind,
     Prisma,
     TransactionType,
+    type Account,
 } from '../generated/prisma/client';
-import { formatDateOnly, monthRange, toDateOnly } from '../common/month';
+import {
+    formatDateOnly,
+    monthRange,
+    shiftDate,
+    shiftMonth,
+    toDateOnly,
+} from '../common/month';
+import { cardCycle, invoiceMonthFor } from '../cards/invoice';
 import { CreateTransactionDto } from './dto/create-transaction.dto';
 import { UpdateTransactionDto } from './dto/update-transaction.dto';
 import { ListTransactionsQueryDto } from './dto/list-transactions-query.dto';
+import type { TransactionScope } from './dto/transaction-scope-query.dto';
 
 const ZERO = new Prisma.Decimal(0);
 
 const TRANSACTION_INCLUDE = {
-    account: { select: { id: true, name: true } },
-    destinationAccount: { select: { id: true, name: true } },
+    account: { select: { id: true, name: true, type: true } },
+    destinationAccount: { select: { id: true, name: true, type: true } },
     category: { select: { id: true, name: true, kind: true, color: true } },
     debtPayment: { select: { id: true } },
 } satisfies Prisma.TransactionInclude;
@@ -36,6 +47,9 @@ interface Refs {
     destinationAccountId: string | null;
     categoryId: string | null;
 }
+
+const isCard = (account: Account | null | undefined) =>
+    account?.type === AccountType.CREDIT_CARD;
 
 @Injectable()
 export class TransactionsService {
@@ -138,31 +152,79 @@ export class TransactionsService {
     }
 
     async create(userId: string, dto: CreateTransactionDto) {
-        const refs = await this.resolveRefs(userId, {
+        const { data: refs, origin, destination } = await this.resolveRefs(userId, {
             type: dto.type,
             accountId: dto.accountId,
             destinationAccountId: dto.destinationAccountId ?? null,
             categoryId: dto.categoryId ?? null,
         });
 
-        const transaction = await this.prisma.transaction.create({
-            data: {
-                userId,
-                type: dto.type,
-                amount: dto.amount,
-                description: dto.description.trim(),
-                date: toDateOnly(dto.date),
-                paid: dto.paid ?? true,
-                notes: dto.notes?.trim() || null,
-                ...refs,
-            },
-            include: TRANSACTION_INCLUDE,
-        });
+        const installments = dto.installments ?? 1;
+        const alreadyPaid = dto.paidInstallments ?? 0;
+        if (installments > 1 && !(isCard(origin) && dto.type === TransactionType.EXPENSE)) {
+            throw new BadRequestException('Parcelamento só vale para compras no cartão de crédito.');
+        }
+        if (alreadyPaid >= installments) {
+            throw new BadRequestException('As parcelas já pagas precisam ser menos que o total.');
+        }
 
-        return this.toResponse(transaction);
+        const base = {
+            userId,
+            type: dto.type,
+            description: dto.description.trim(),
+            paid: isCard(origin) ? true : (dto.paid ?? true),
+            notes: dto.notes?.trim() || null,
+            ...refs,
+        };
+
+        if (installments === 1) {
+            const transaction = await this.prisma.transaction.create({
+                data: {
+                    ...base,
+                    amount: dto.amount,
+                    date: toDateOnly(dto.date),
+                    invoiceMonth: this.invoiceMonth(dto.type, origin, destination, dto.date, dto.invoiceMonth),
+                },
+                include: TRANSACTION_INCLUDE,
+            });
+            return this.toResponse(transaction);
+        }
+
+        // Parcelas iguais; os centavos que sobram ficam na primeira
+        const totalCents = Math.round(dto.amount * 100);
+        const baseCents = Math.floor(totalCents / installments);
+        if (baseCents < 1) {
+            throw new BadRequestException('Valor pequeno demais para esse número de parcelas.');
+        }
+        const firstCents = totalCents - baseCents * (installments - 1);
+        const groupId = randomUUID();
+        const cycle = cardCycle(origin);
+
+        const operations: Prisma.PrismaPromise<TransactionWithRelations>[] = [];
+        for (let n = alreadyPaid + 1; n <= installments; n++) {
+            const date = shiftDate(dto.date, n - 1);
+            operations.push(
+                this.prisma.transaction.create({
+                    data: {
+                        ...base,
+                        amount: (n === 1 ? firstCents : baseCents) / 100,
+                        date: toDateOnly(date),
+                        invoiceMonth: dto.invoiceMonth
+                            ? shiftMonth(dto.invoiceMonth, n - 1)
+                            : invoiceMonthFor(date, cycle),
+                        installmentGroupId: groupId,
+                        installmentNumber: n,
+                        installmentTotal: installments,
+                    },
+                    include: TRANSACTION_INCLUDE,
+                }),
+            );
+        }
+        const created = await this.prisma.$transaction(operations);
+        return this.toResponse(created[0]);
     }
 
-    async update(userId: string, id: string, dto: UpdateTransactionDto) {
+    async update(userId: string, id: string, dto: UpdateTransactionDto, scope: TransactionScope = 'one') {
         const current = await this.findOwned(userId, id);
         this.assertEditable(current);
 
@@ -172,11 +234,12 @@ export class TransactionsService {
             destinationAccountId: current.destinationAccountId,
             categoryId: current.categoryId,
         };
+        const type = dto.type ?? current.type;
 
-        const refs = await this.resolveRefs(
+        const { data: refs, origin, destination } = await this.resolveRefs(
             userId,
             {
-                type: dto.type ?? current.type,
+                type,
                 accountId: dto.accountId ?? current.accountId,
                 destinationAccountId:
                     dto.destinationAccountId !== undefined
@@ -188,6 +251,21 @@ export class TransactionsService {
             previous,
         );
 
+        // Recalcula a fatura só se algo que a define mudou
+        const placementChanged =
+            dto.type !== undefined ||
+            dto.accountId !== undefined ||
+            dto.destinationAccountId !== undefined ||
+            dto.date !== undefined ||
+            dto.invoiceMonth !== undefined;
+        const date = dto.date ?? formatDateOnly(current.date);
+        const invoiceMonth = placementChanged
+            ? this.invoiceMonth(type, origin, destination, date, dto.invoiceMonth)
+            : undefined;
+
+        // Parcela que saiu do cartão deixa de fazer parte da compra parcelada
+        const leavesGroup = Boolean(current.installmentGroupId) && !isCard(origin);
+
         const transaction = await this.prisma.transaction.update({
             where: { id },
             data: {
@@ -195,19 +273,47 @@ export class TransactionsService {
                 amount: dto.amount,
                 description: dto.description?.trim(),
                 date: dto.date ? toDateOnly(dto.date) : undefined,
-                paid: dto.paid,
+                paid: isCard(origin) ? true : dto.paid,
                 notes: dto.notes === undefined ? undefined : dto.notes?.trim() || null,
+                invoiceMonth,
                 ...refs,
+                ...(leavesGroup && {
+                    installmentGroupId: null,
+                    installmentNumber: null,
+                    installmentTotal: null,
+                }),
             },
             include: TRANSACTION_INCLUDE,
         });
 
+        if (scope === 'group' && current.installmentGroupId && !leavesGroup) {
+            await this.prisma.transaction.updateMany({
+                where: {
+                    userId,
+                    installmentGroupId: current.installmentGroupId,
+                    id: { not: id },
+                },
+                data: {
+                    description: dto.description?.trim(),
+                    categoryId: dto.categoryId !== undefined ? refs.categoryId : undefined,
+                    notes: dto.notes === undefined ? undefined : dto.notes?.trim() || null,
+                },
+            });
+        }
+
         return this.toResponse(transaction);
     }
 
-    async remove(userId: string, id: string) {
+    async remove(userId: string, id: string, scope: TransactionScope = 'one') {
         const current = await this.findOwned(userId, id);
         this.assertEditable(current);
+
+        if (scope === 'group' && current.installmentGroupId) {
+            await this.prisma.transaction.deleteMany({
+                where: { userId, installmentGroupId: current.installmentGroupId },
+            });
+            return;
+        }
         await this.prisma.transaction.delete({ where: { id } });
     }
 
@@ -231,18 +337,45 @@ export class TransactionsService {
     }
 
     /**
+     * Fatura do lançamento:
+     * - compra/estorno no cartão → pela data e pelo fechamento (ou a informada);
+     * - transferência para o cartão (pagamento) → mês do pagamento (ou a informada);
+     * - fora do cartão → null.
+     */
+    private invoiceMonth(
+        type: TransactionType,
+        origin: Account,
+        destination: Account | null,
+        date: string,
+        explicit?: string | null,
+    ): string | null {
+        if (isCard(origin) && type !== TransactionType.TRANSFER) {
+            return explicit ?? invoiceMonthFor(date, cardCycle(origin));
+        }
+        if (type === TransactionType.TRANSFER && isCard(destination)) {
+            return explicit ?? date.slice(0, 7);
+        }
+        return null;
+    }
+
+    /**
      * Valida conta, destino e categoria conforme o tipo, e devolve os ids normalizados.
      * Conta/categoria arquivada só é aceita se já estava no lançamento (edição).
      */
     private async resolveRefs(userId: string, refs: Refs, previous?: Refs) {
         const isNew = (key: keyof Refs) => !previous || previous[key] !== refs[key];
 
-        const account = await this.accounts.findOwned(userId, refs.accountId);
-        if (account.archived && isNew('accountId')) {
-            throw new BadRequestException(`A conta "${account.name}" está arquivada.`);
+        const origin = await this.accounts.findOwned(userId, refs.accountId);
+        if (origin.archived && isNew('accountId')) {
+            throw new BadRequestException(`A conta "${origin.name}" está arquivada.`);
         }
 
         if (refs.type === TransactionType.TRANSFER) {
+            if (isCard(origin)) {
+                throw new BadRequestException(
+                    'O cartão não pode ser origem de transferência. Para pagar a fatura, transfira da conta para o cartão.',
+                );
+            }
             if (!refs.destinationAccountId) {
                 throw new BadRequestException('Informe a conta de destino da transferência.');
             }
@@ -261,9 +394,13 @@ export class TransactionsService {
                 );
             }
             return {
-                accountId: refs.accountId,
-                destinationAccountId: refs.destinationAccountId,
-                categoryId: null,
+                data: {
+                    accountId: refs.accountId,
+                    destinationAccountId: refs.destinationAccountId,
+                    categoryId: null,
+                },
+                origin,
+                destination,
             };
         }
 
@@ -290,9 +427,13 @@ export class TransactionsService {
         }
 
         return {
-            accountId: refs.accountId,
-            destinationAccountId: null,
-            categoryId: refs.categoryId,
+            data: {
+                accountId: refs.accountId,
+                destinationAccountId: null,
+                categoryId: refs.categoryId,
+            },
+            origin,
+            destination: null,
         };
     }
 
@@ -310,6 +451,14 @@ export class TransactionsService {
             category: t.category,
             recurrenceId: t.recurrenceId,
             referenceMonth: t.referenceMonth,
+            invoiceMonth: t.invoiceMonth,
+            installment: t.installmentGroupId
+                ? {
+                    groupId: t.installmentGroupId,
+                    number: t.installmentNumber,
+                    total: t.installmentTotal,
+                }
+                : null,
             isDebtPayment: Boolean(t.debtPayment),
             createdAt: t.createdAt,
         };

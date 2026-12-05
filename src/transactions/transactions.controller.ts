@@ -28,6 +28,7 @@ import {
     ListTransactionsQueryDto,
     MonthQueryDto,
 } from './dto/list-transactions-query.dto';
+import { TransactionScopeQueryDto } from './dto/transaction-scope-query.dto';
 
 @ApiTags('Lançamentos')
 @ApiBearerAuth()
@@ -62,7 +63,7 @@ export class TransactionsController {
     }
 
     @Post()
-    @ApiOperation({ summary: 'Criar entrada, saída ou transferência' })
+    @ApiOperation({ summary: 'Criar entrada, saída, transferência ou compra parcelada no cartão' })
     @ApiBadRequestResponse({ description: 'Conta/categoria inválida para o tipo' })
     create(
         @CurrentUser('id') userId: string,
@@ -72,24 +73,26 @@ export class TransactionsController {
     }
 
     @Patch(':id')
-    @ApiOperation({ summary: 'Editar lançamento' })
+    @ApiOperation({ summary: 'Editar lançamento (scope=group: descrição, categoria e notas em todas as parcelas)' })
     @ApiConflictResponse({ description: 'Pagamento de dívida: altere pela tela de Dívidas' })
     update(
         @CurrentUser('id') userId: string,
         @Param('id', ParseUUIDPipe) id: string,
         @Body() dto: UpdateTransactionDto,
+        @Query() query: TransactionScopeQueryDto,
     ) {
-        return this.transactions.update(userId, id, dto);
+        return this.transactions.update(userId, id, dto, query.scope);
     }
 
     @Delete(':id')
     @HttpCode(HttpStatus.NO_CONTENT)
-    @ApiOperation({ summary: 'Excluir lançamento' })
+    @ApiOperation({ summary: 'Excluir lançamento (scope=group: todas as parcelas)' })
     @ApiConflictResponse({ description: 'Pagamento de dívida: estorne pela tela de Dívidas' })
     remove(
         @CurrentUser('id') userId: string,
         @Param('id', ParseUUIDPipe) id: string,
+        @Query() query: TransactionScopeQueryDto,
     ) {
-        return this.transactions.remove(userId, id);
+        return this.transactions.remove(userId, id, query.scope);
     }
 }

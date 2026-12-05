@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import {
+    AccountType,
     Prisma,
     TransactionType,
     type Account,
@@ -19,6 +20,7 @@ const ZERO = new Prisma.Decimal(0);
 export class AccountsService {
     constructor(private prisma: PrismaService) { }
 
+    /** Inclui cartões (type CREDIT_CARD, saldo negativo = quanto se deve). */
     async findAll(userId: string, includeArchived = false) {
         const accounts = await this.prisma.account.findMany({
             where: { userId, ...(includeArchived ? {} : { archived: false }) },
@@ -53,10 +55,11 @@ export class AccountsService {
 
     async update(userId: string, id: string, dto: UpdateAccountDto) {
         const account = await this.findOwned(userId, id);
+        this.assertNotCard(account);
 
         if (dto.archived === true && !account.archived) {
             const active = await this.prisma.account.count({
-                where: { userId, archived: false },
+                where: { userId, archived: false, type: { not: AccountType.CREDIT_CARD } },
             });
             if (active <= 1) {
                 throw new BadRequestException(
@@ -79,7 +82,8 @@ export class AccountsService {
     }
 
     async remove(userId: string, id: string) {
-        await this.findOwned(userId, id);
+        const account = await this.findOwned(userId, id);
+        this.assertNotCard(account);
 
         const [transactions, recurrences] = await Promise.all([
             this.prisma.transaction.count({
@@ -97,13 +101,19 @@ export class AccountsService {
         await this.prisma.account.delete({ where: { id } });
     }
 
-    /** Busca a conta garantindo que pertence ao usuário (404 se não). */
+    /** Busca a conta (ou cartão) garantindo que pertence ao usuário (404 se não). */
     async findOwned(userId: string, id: string) {
         const account = await this.prisma.account.findFirst({
             where: { id, userId },
         });
         if (!account) throw new NotFoundException('Conta não encontrada');
         return account;
+    }
+
+    private assertNotCard(account: Account) {
+        if (account.type === AccountType.CREDIT_CARD) {
+            throw new BadRequestException('Cartões são editados na tela de Cartões.');
+        }
     }
 
     /**

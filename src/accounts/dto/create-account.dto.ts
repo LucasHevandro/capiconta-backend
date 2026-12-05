@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
-    IsEnum,
+    IsIn,
     IsNumber,
     IsOptional,
     IsString,
@@ -11,6 +11,14 @@ import {
 } from 'class-validator';
 import { AccountType } from '../../generated/prisma/client';
 
+/** Cartão de crédito é cadastrado em /cards */
+export const MONEY_ACCOUNT_TYPES = [
+    AccountType.CHECKING,
+    AccountType.SAVINGS,
+    AccountType.CASH,
+    AccountType.WALLET,
+] as const;
+
 export class CreateAccountDto {
     @ApiProperty({ example: 'Conta corrente' })
     @IsString()
@@ -18,9 +26,9 @@ export class CreateAccountDto {
     @MaxLength(60)
     name: string;
 
-    @ApiPropertyOptional({ enum: AccountType, default: AccountType.CHECKING })
+    @ApiPropertyOptional({ enum: MONEY_ACCOUNT_TYPES, default: AccountType.CHECKING })
     @IsOptional()
-    @IsEnum(AccountType)
+    @IsIn(MONEY_ACCOUNT_TYPES, { message: 'Tipo inválido. Cartões são cadastrados em Cartões.' })
     type?: AccountType;
 
     @ApiPropertyOptional({

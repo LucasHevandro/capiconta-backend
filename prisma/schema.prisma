@@ -61,13 +61,14 @@ model RefreshToken {
   @@map("refresh_tokens")
 }
 
-// ─────────────────────────── Contas e categorias
+// ─────────────────────────── Contas, cartões e categorias
 
 enum AccountType {
-  CHECKING // conta corrente
-  SAVINGS  // poupança
-  CASH     // dinheiro / carteira
-  WALLET   // conta digital, vale etc.
+  CHECKING    // conta corrente
+  SAVINGS     // poupança
+  CASH        // dinheiro / carteira
+  WALLET      // conta digital, vale etc.
+  CREDIT_CARD // cartão de crédito: saldo negativo = quanto se deve
 }
 
 model Account {
@@ -77,10 +78,20 @@ model Account {
   type           AccountType @default(CHECKING)
   initialBalance Decimal     @default(0) @map("initial_balance") @db.Decimal(14, 2)
   archived       Boolean     @default(false)
-  createdAt      DateTime    @default(now()) @map("created_at")
-  updatedAt      DateTime    @updatedAt @map("updated_at")
+
+  // Só cartão de crédito
+  creditLimit      Decimal? @map("credit_limit") @db.Decimal(14, 2)
+  closingDay       Int?     @map("closing_day")        // dia em que a fatura fecha (1–31)
+  dueDay           Int?     @map("due_day")            // dia em que a fatura vence (1–31)
+  paymentAccountId String?  @map("payment_account_id") // conta que costuma pagar a fatura
+  color            String?                             // hex, para identificar o cartão
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
   user              User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  paymentAccount    Account?      @relation("CardPaymentAccount", fields: [paymentAccountId], references: [id], onDelete: SetNull)
+  cardsPaid         Account[]     @relation("CardPaymentAccount")
   transactions      Transaction[] @relation("TransactionAccount")
   transfersReceived Transaction[] @relation("TransactionDestination")
   recurrences       Recurrence[]
@@ -139,6 +150,15 @@ model Transaction {
   recurrenceId   String? @map("recurrence_id")
   referenceMonth String? @map("reference_month") // "2026-12": de qual mês da recorrência
 
+  // Cartão: fatura (mês do vencimento, AAAA-MM) a que a compra ou o pagamento pertence.
+  // null = calculada pela data e pelo dia de fechamento.
+  invoiceMonth String? @map("invoice_month")
+
+  // Compra parcelada: cada parcela é um lançamento, ligadas pelo grupo
+  installmentGroupId String? @map("installment_group_id")
+  installmentNumber  Int?    @map("installment_number")
+  installmentTotal   Int?    @map("installment_total")
+
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
@@ -152,6 +172,8 @@ model Transaction {
   @@unique([recurrenceId, referenceMonth]) // não lança a mesma conta fixa duas vezes no mês
   @@index([userId, date])
   @@index([accountId])
+  @@index([accountId, invoiceMonth])
+  @@index([installmentGroupId])
   @@index([categoryId])
   @@map("transactions")
 }

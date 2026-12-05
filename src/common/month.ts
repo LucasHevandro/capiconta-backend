@@ -27,6 +27,11 @@ export function shiftMonth(month: string, delta: number): string {
     return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
+/** Soma meses a uma data, mantendo o dia: ("2027-01-31", 1) → "2027-02-28" */
+export function shiftDate(date: string, delta: number): string {
+    return dueDateFor(shiftMonth(date.slice(0, 7), delta), Number(date.slice(8, 10)));
+}
+
 /** Intervalo [início, fim) do mês, para filtrar colunas DATE. */
 export function monthRange(month = currentMonth()) {
     const [year, m] = month.split('-').map(Number);
