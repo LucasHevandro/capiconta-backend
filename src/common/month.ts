@@ -20,6 +20,13 @@ export function currentMonth(): string {
     return todayDateOnly().slice(0, 7);
 }
 
+/** Soma meses: ("2026-12", 1) → "2027-01" */
+export function shiftMonth(month: string, delta: number): string {
+    const [year, m] = month.split('-').map(Number);
+    const date = new Date(Date.UTC(year, m - 1 + delta, 1));
+    return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
 /** Intervalo [início, fim) do mês, para filtrar colunas DATE. */
 export function monthRange(month = currentMonth()) {
     const [year, m] = month.split('-').map(Number);

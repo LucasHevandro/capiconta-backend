@@ -9,6 +9,7 @@ import { AccountsModule } from './accounts/accounts.module';
 import { CategoriesModule } from './categories/categories.module';
 import { TransactionsModule } from './transactions/transactions.module';
 import { RecurrencesModule } from './recurrences/recurrences.module';
+import { DebtsModule } from './debts/debts.module';
 
 @Module({
   imports: [
@@ -21,6 +22,7 @@ import { RecurrencesModule } from './recurrences/recurrences.module';
     CategoriesModule,
     TransactionsModule,
     RecurrencesModule,
+    DebtsModule,
   ],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
 })
