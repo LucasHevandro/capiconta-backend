@@ -42,6 +42,7 @@ lerna-debug.log*
 .env
 .env.*
 !.env.example
+!.env.test.example
 
 # prisma client gerado
 src/generated/

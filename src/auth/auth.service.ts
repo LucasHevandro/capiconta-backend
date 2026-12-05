@@ -8,7 +8,7 @@ import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { OAuth2Client, TokenPayload } from 'google-auth-library';
 import * as bcrypt from 'bcrypt';
-import { createHash, randomBytes } from 'crypto';
+import { createHash, randomBytes, randomUUID } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { EmailService } from '../email/email.service';
 import { AccountType } from '../generated/prisma/client';
@@ -271,7 +271,9 @@ export class AuthService {
     }
 
     private async generateTokens(userId: string, email: string) {
-        const payload = { sub: userId, email };
+        // jti deixa cada par único: sem ele, dois logins no mesmo segundo geram
+        // o mesmo refresh token e o segundo quebra no índice único do hash.
+        const payload = { sub: userId, email, jti: randomUUID() };
 
         const accessExpires = this.config.get<string>('JWT_EXPIRES_IN', '15m');
         const refreshExpires = this.config.get<string>(
