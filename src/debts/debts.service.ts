@@ -183,6 +183,11 @@ export class DebtsService {
             throw new BadRequestException(`A parcela ${clash.number} já foi paga e não pode ser substituída.`);
         }
 
+        // Total = parcelas antes da primeira pendente + as pendentes. Cobre a dívida que
+        // ganha cronograma depois de já ter parcelas pagas sem cronograma (ex.: começa na 4ª).
+        const firstNumber = schedule[0]?.number ?? nextNumber;
+        const totalInstallments = schedule.length ? firstNumber - 1 + schedule.length : paid.length || null;
+
         await this.prisma.$transaction([
             this.prisma.debtInstallment.deleteMany({ where: { debtId: id, paymentId: null } }),
             this.prisma.debtInstallment.createMany({
@@ -191,7 +196,7 @@ export class DebtsService {
             this.prisma.debt.update({
                 where: { id },
                 data: {
-                    totalInstallments: paid.length + schedule.length || null,
+                    totalInstallments,
                     remainingInstallments: schedule.length || null,
                     ...(schedule[0] && { installmentAmount: schedule[0].amount }),
                 },
