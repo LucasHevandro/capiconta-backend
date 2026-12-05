@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import {
+    ApiBadRequestResponse,
     ApiBearerAuth,
     ApiConflictResponse,
     ApiCreatedResponse,
@@ -20,6 +21,9 @@ import {
 import { AuthService } from './auth.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
+import { GoogleLoginDto } from './dto/google-login.dto';
+import { ForgotPasswordDto } from './dto/forgot-password.dto';
+import { ResetPasswordDto } from './dto/reset-password.dto';
 import { JwtGuard } from './guards/jwt.guard';
 import { JwtRefreshGuard } from './guards/jwt-refresh.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -48,6 +52,16 @@ export class AuthController {
         return this.authService.login(dto);
     }
 
+    @Post('google')
+    @Throttle({ default: { limit: 10, ttl: 60_000 } })
+    @HttpCode(HttpStatus.OK)
+    @ApiOperation({ summary: 'Login ou cadastro com conta Google' })
+    @ApiOkResponse({ description: 'Autenticado com Google' })
+    @ApiUnauthorizedResponse({ description: 'Token do Google inválido' })
+    googleLogin(@Body() dto: GoogleLoginDto) {
+        return this.authService.googleLogin(dto.credential);
+    }
+
     @Post('refresh')
     @HttpCode(HttpStatus.OK)
     @UseGuards(JwtRefreshGuard)
@@ -72,5 +86,24 @@ export class AuthController {
     @ApiOperation({ summary: 'Dados do usuário autenticado' })
     me(@CurrentUser('id') userId: string) {
         return this.authService.me(userId);
+    }
+
+    @Post('forgot-password')
+    @Throttle({ default: { limit: 3, ttl: 60_000 } })
+    @HttpCode(HttpStatus.OK)
+    @ApiOperation({ summary: 'Solicitar e-mail de redefinição de senha' })
+    @ApiOkResponse({ description: 'Resposta genérica, exista ou não a conta' })
+    forgotPassword(@Body() dto: ForgotPasswordDto) {
+        return this.authService.forgotPassword(dto.email);
+    }
+
+    @Post('reset-password')
+    @Throttle({ default: { limit: 5, ttl: 60_000 } })
+    @HttpCode(HttpStatus.OK)
+    @ApiOperation({ summary: 'Redefinir senha com o token do e-mail' })
+    @ApiOkResponse({ description: 'Senha redefinida' })
+    @ApiBadRequestResponse({ description: 'Link inválido, usado ou expirado' })
+    resetPassword(@Body() dto: ResetPasswordDto) {
+        return this.authService.resetPassword(dto.token, dto.password);
     }
 }

@@ -1,13 +1,16 @@
 import {
+    BadRequestException,
     ConflictException,
     Injectable,
     UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
+import { OAuth2Client, TokenPayload } from 'google-auth-library';
 import * as bcrypt from 'bcrypt';
-import { createHash } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
+import { EmailService } from '../email/email.service';
 import { AccountType } from '../generated/prisma/client';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
@@ -22,17 +25,26 @@ const USER_PUBLIC_SELECT = {
     createdAt: true,
 } as const;
 
+const RESET_TOKEN_TTL_MS = 15 * 60 * 1000;
+
 @Injectable()
 export class AuthService {
+    private readonly googleClient: OAuth2Client;
+
     constructor(
         private prisma: PrismaService,
         private jwt: JwtService,
         private config: ConfigService,
-    ) { }
+        private email: EmailService,
+    ) {
+        this.googleClient = new OAuth2Client(
+            this.config.get<string>('GOOGLE_CLIENT_ID'),
+        );
+    }
 
     // ─── Cadastro ───────────────────────────────────────────────────────────
     async register(dto: RegisterDto) {
-        const email = dto.email.trim().toLowerCase();
+        const email = this.normalizeEmail(dto.email);
 
         const existing = await this.prisma.user.findUnique({ where: { email } });
         if (existing) {
@@ -41,18 +53,13 @@ export class AuthService {
 
         const passwordHash = await bcrypt.hash(dto.password, 12);
 
-        // Criação aninhada: usuário, categorias padrão e conta principal
-        // são gravados numa única operação (tudo ou nada).
         const user = await this.prisma.user.create({
             data: {
                 name: dto.name.trim(),
                 email,
                 passwordHash,
                 salaryDay: dto.salaryDay,
-                categories: { create: DEFAULT_CATEGORIES },
-                accounts: {
-                    create: { name: 'Conta principal', type: AccountType.CHECKING },
-                },
+                ...this.starterData(),
             },
             select: USER_PUBLIC_SELECT,
         });
@@ -63,7 +70,7 @@ export class AuthService {
 
     // ─── Login ──────────────────────────────────────────────────────────────
     async login(dto: LoginDto) {
-        const email = dto.email.trim().toLowerCase();
+        const email = this.normalizeEmail(dto.email);
         const user = await this.prisma.user.findUnique({ where: { email } });
 
         if (!user) {
@@ -82,16 +89,47 @@ export class AuthService {
         }
 
         const tokens = await this.generateTokens(user.id, user.email);
-        return {
-            user: {
-                id: user.id,
-                name: user.name,
-                email: user.email,
-                avatarUrl: user.avatarUrl,
-                salaryDay: user.salaryDay,
-            },
-            ...tokens,
-        };
+        return { user: this.publicUser(user), ...tokens };
+    }
+
+    // ─── Login com Google ───────────────────────────────────────────────────
+    async googleLogin(credential: string) {
+        const payload = await this.verifyGoogleToken(credential);
+        const { sub: googleId, name, picture } = payload;
+
+        if (!payload.email || !payload.email_verified) {
+            throw new UnauthorizedException(
+                'A conta Google precisa ter um e-mail verificado',
+            );
+        }
+        const email = this.normalizeEmail(payload.email);
+
+        let user = await this.prisma.user.findFirst({
+            where: { OR: [{ googleId }, { email }] },
+        });
+
+        if (user && !user.googleId) {
+            // Já existia cadastro com esse e-mail: vincula o Google à conta
+            user = await this.prisma.user.update({
+                where: { id: user.id },
+                data: { googleId, avatarUrl: user.avatarUrl ?? picture ?? null },
+            });
+        }
+
+        if (!user) {
+            user = await this.prisma.user.create({
+                data: {
+                    name: name ?? email.split('@')[0],
+                    email,
+                    googleId,
+                    avatarUrl: picture ?? null,
+                    ...this.starterData(),
+                },
+            });
+        }
+
+        const tokens = await this.generateTokens(user.id, user.email);
+        return { user: this.publicUser(user), ...tokens };
     }
 
     // ─── Refresh ────────────────────────────────────────────────────────────
@@ -102,7 +140,6 @@ export class AuthService {
         });
         if (!user) throw new UnauthorizedException();
 
-        // deleteMany não lança erro se o token já tiver sido removido
         await this.prisma.refreshToken.deleteMany({
             where: { tokenHash: this.hash(oldRefreshToken) },
         });
@@ -124,7 +161,115 @@ export class AuthService {
         });
     }
 
+    // ─── Esqueci minha senha ────────────────────────────────────────────────
+    async forgotPassword(rawEmail: string) {
+        // Mesma resposta exista ou não a conta, para não revelar e-mails cadastrados
+        const response = {
+            message:
+                'Se este e-mail estiver cadastrado, você receberá um link para redefinir a senha.',
+        };
+
+        const user = await this.prisma.user.findUnique({
+            where: { email: this.normalizeEmail(rawEmail) },
+        });
+        if (!user || !user.passwordHash) return response;
+
+        const token = randomBytes(32).toString('hex');
+
+        await this.prisma.$transaction([
+            this.prisma.passwordResetToken.deleteMany({ where: { userId: user.id } }),
+            this.prisma.passwordResetToken.create({
+                data: {
+                    userId: user.id,
+                    tokenHash: this.hash(token),
+                    expiresAt: new Date(Date.now() + RESET_TOKEN_TTL_MS),
+                },
+            }),
+        ]);
+
+        await this.email.sendPasswordReset(user.email, user.name, token);
+        return response;
+    }
+
+    // ─── Redefinir senha ────────────────────────────────────────────────────
+    async resetPassword(token: string, password: string) {
+        const resetToken = await this.prisma.passwordResetToken.findUnique({
+            where: { tokenHash: this.hash(token) },
+        });
+
+        if (
+            !resetToken ||
+            resetToken.usedAt ||
+            resetToken.expiresAt < new Date()
+        ) {
+            throw new BadRequestException(
+                'Link inválido ou expirado. Peça um novo e-mail de redefinição.',
+            );
+        }
+
+        const passwordHash = await bcrypt.hash(password, 12);
+
+        await this.prisma.$transaction([
+            this.prisma.user.update({
+                where: { id: resetToken.userId },
+                data: { passwordHash },
+            }),
+            this.prisma.passwordResetToken.update({
+                where: { id: resetToken.id },
+                data: { usedAt: new Date() },
+            }),
+            // Encerra as sessões abertas em todos os aparelhos
+            this.prisma.refreshToken.deleteMany({
+                where: { userId: resetToken.userId },
+            }),
+        ]);
+
+        return { message: 'Senha redefinida com sucesso. Entre com a nova senha.' };
+    }
+
     // ─── Helpers ────────────────────────────────────────────────────────────
+    /** Categorias padrão e conta principal criadas junto com o usuário. */
+    private starterData() {
+        return {
+            categories: { create: DEFAULT_CATEGORIES },
+            accounts: {
+                create: { name: 'Conta principal', type: AccountType.CHECKING },
+            },
+        };
+    }
+
+    private publicUser(user: {
+        id: string;
+        name: string;
+        email: string;
+        avatarUrl: string | null;
+        salaryDay: number | null;
+    }) {
+        return {
+            id: user.id,
+            name: user.name,
+            email: user.email,
+            avatarUrl: user.avatarUrl,
+            salaryDay: user.salaryDay,
+        };
+    }
+
+    private async verifyGoogleToken(credential: string): Promise<TokenPayload> {
+        try {
+            const ticket = await this.googleClient.verifyIdToken({
+                idToken: credential,
+                audience: this.config.getOrThrow<string>('GOOGLE_CLIENT_ID'),
+            });
+            const payload = ticket.getPayload();
+            if (!payload) throw new Error('payload vazio');
+            return payload;
+        } catch {
+            throw new UnauthorizedException(
+                'Não foi possível validar o login com Google',
+            );
+        }
+    }
+
     private async generateTokens(userId: string, email: string) {
         const payload = { sub: userId, email };
 
@@ -153,6 +298,10 @@ export class AuthService {
         });
 
         return { accessToken, refreshToken };
+    }
+
+    private normalizeEmail(email: string) {
+        return email.trim().toLowerCase();
     }
 
     private hash(value: string) {
