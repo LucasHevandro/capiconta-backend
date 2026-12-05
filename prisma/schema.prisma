@@ -29,6 +29,7 @@ model User {
   recurrences         Recurrence[]
   debts               Debt[]
   budgets             Budget[]
+  goals               Goal[]
   passwordResetTokens PasswordResetToken[]
   refreshTokens       RefreshToken[]
 
@@ -97,6 +98,7 @@ model Account {
   transfersReceived Transaction[] @relation("TransactionDestination")
   recurrences       Recurrence[]
   debts             Debt[]
+  goals             Goal[]
 
   @@index([userId])
   @@map("accounts")
@@ -170,6 +172,7 @@ model Transaction {
   category           Category?    @relation(fields: [categoryId], references: [id])
   recurrence         Recurrence?  @relation(fields: [recurrenceId], references: [id], onDelete: SetNull)
   debtPayment        DebtPayment?
+  goalContribution   GoalContribution?
 
   @@unique([recurrenceId, referenceMonth]) // não lança a mesma conta fixa duas vezes no mês
   @@index([userId, date])
@@ -231,6 +234,59 @@ model Budget {
   @@unique([categoryId, kind, month])
   @@index([userId])
   @@map("budgets")
+}
+
+// ─────────────────────────── Metas
+
+enum GoalStatus {
+  ACTIVE
+  COMPLETED
+  ARCHIVED
+}
+
+model Goal {
+  id           String     @id @default(uuid())
+  userId       String     @map("user_id")
+  name         String
+  targetAmount Decimal    @map("target_amount") @db.Decimal(14, 2)
+  targetDate   DateTime?  @map("target_date") @db.Date
+  color        String?
+  status       GoalStatus @default(ACTIVE)
+  completedAt  DateTime?  @map("completed_at")
+  notes        String?
+  accountId    String?    @map("account_id") // conta onde o dinheiro fica guardado (ex.: poupança)
+  createdAt    DateTime   @default(now()) @map("created_at")
+  updatedAt    DateTime   @updatedAt @map("updated_at")
+
+  user          User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account       Account?           @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  contributions GoalContribution[]
+
+  @@index([userId, status])
+  @@map("goals")
+}
+
+enum GoalContributionKind {
+  DEPOSIT  // guardar
+  WITHDRAW // retirar
+}
+
+/// Aporte ou retirada. Com conta ligada, aponta para a transferência gerada (o valor vem dela).
+model GoalContribution {
+  id            String               @id @default(uuid())
+  goalId        String               @map("goal_id")
+  kind          GoalContributionKind
+  amount        Decimal              @db.Decimal(14, 2) // sempre positivo
+  date          DateTime             @db.Date
+  note          String?
+  transactionId String?              @unique @map("transaction_id")
+  createdAt     DateTime             @default(now()) @map("created_at")
+
+  goal        Goal         @relation(fields: [goalId], references: [id], onDelete: Cascade)
+  transaction Transaction? @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+
+  @@index([goalId, date])
+  @@map("goal_contributions")
 }
 
 // ─────────────────────────── Dívidas
