@@ -3,6 +3,8 @@ import {
     Controller,
     Delete,
     Get,
+    HttpCode,
+    HttpStatus,
     Param,
     ParseUUIDPipe,
     Post,
@@ -19,18 +21,30 @@ import {
 import { JwtGuard } from '../auth/guards/jwt.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { DebtPaymentsService } from './debt-payments.service';
+import { PayoffPlanService } from './payoff-plan.service';
 import {
     CreateDebtPaymentDto,
     PaymentPreviewQueryDto,
     RenegotiateDebtDto,
 } from './dto/debt-payment.dto';
+import { PayoffPlanDto } from './dto/payoff-plan.dto';
 
 @ApiTags('Dívidas')
 @ApiBearerAuth()
 @UseGuards(JwtGuard)
 @Controller('debts')
 export class DebtPaymentsController {
-    constructor(private payments: DebtPaymentsService) { }
+    constructor(
+        private payments: DebtPaymentsService,
+        private payoff: PayoffPlanService,
+    ) { }
+
+    @Post('payoff-plan')
+    @HttpCode(HttpStatus.OK)
+    @ApiOperation({ summary: 'Simular plano de quitação (não grava nada)' })
+    payoffPlan(@CurrentUser('id') userId: string, @Body() dto: PayoffPlanDto) {
+        return this.payoff.plan(userId, dto);
+    }
 
     @Get(':id/payments/preview')
     @ApiOperation({ summary: 'Prévia: juros, abatimento e saldo depois do pagamento' })

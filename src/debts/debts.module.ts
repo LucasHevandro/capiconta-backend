@@ -5,11 +5,12 @@ import { DebtsController } from './debts.controller';
 import { DebtsService } from './debts.service';
 import { DebtPaymentsController } from './debt-payments.controller';
 import { DebtPaymentsService } from './debt-payments.service';
+import { PayoffPlanService } from './payoff-plan.service';
 
 @Module({
   imports: [AccountsModule, CategoriesModule],
   controllers: [DebtsController, DebtPaymentsController],
-  providers: [DebtsService, DebtPaymentsService],
-  exports: [DebtsService],
+  providers: [DebtsService, DebtPaymentsService, PayoffPlanService],
+  exports: [DebtsService, PayoffPlanService],
 })
 export class DebtsModule { }
