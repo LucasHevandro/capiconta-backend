@@ -12,6 +12,7 @@ import { RecurrencesModule } from './recurrences/recurrences.module';
 import { DebtsModule } from './debts/debts.module';
 import { ForecastModule } from './forecast/forecast.module';
 import { CardsModule } from './cards/cards.module';
+import { BudgetsModule } from './budgets/budgets.module';
 
 @Module({
   imports: [
@@ -27,6 +28,7 @@ import { CardsModule } from './cards/cards.module';
     DebtsModule,
     ForecastModule,
     CardsModule,
+    BudgetsModule,
   ],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
 })

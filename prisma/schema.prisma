@@ -28,6 +28,7 @@ model User {
   transactions        Transaction[]
   recurrences         Recurrence[]
   debts               Debt[]
+  budgets             Budget[]
   passwordResetTokens PasswordResetToken[]
   refreshTokens       RefreshToken[]
 
@@ -120,6 +121,7 @@ model Category {
   transactions Transaction[]
   recurrences  Recurrence[]
   debts        Debt[]
+  budgets      Budget[]
 
   @@unique([userId, name, kind])
   @@map("categories")
@@ -203,6 +205,32 @@ model Recurrence {
 
   @@index([userId])
   @@map("recurrences")
+}
+
+// ─────────────────────────── Orçamento
+
+enum BudgetKind {
+  DEFAULT // vale deste mês em diante, até outro DEFAULT
+  MONTH   // ajuste só deste mês
+}
+
+/// Limite de gasto por categoria de saída. amount null = sem limite (a partir deste mês, ou só neste mês).
+model Budget {
+  id         String     @id @default(uuid())
+  userId     String     @map("user_id")
+  categoryId String     @map("category_id")
+  kind       BudgetKind
+  month      String     // "AAAA-MM": início (DEFAULT) ou o mês ajustado (MONTH)
+  amount     Decimal?   @db.Decimal(14, 2)
+  createdAt  DateTime   @default(now()) @map("created_at")
+  updatedAt  DateTime   @updatedAt @map("updated_at")
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@unique([categoryId, kind, month])
+  @@index([userId])
+  @@map("budgets")
 }
 
 // ─────────────────────────── Dívidas
