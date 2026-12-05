@@ -3,13 +3,21 @@ import { BadRequestException } from '@nestjs/common';
 export const MONTH_REGEX = /^\d{4}-(0[1-9]|1[0-2])$/;
 export const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
-/** Mês atual (AAAA-MM) no fuso do Brasil, independente do fuso do servidor. */
-export function currentMonth(): string {
+const TIME_ZONE = 'America/Sao_Paulo';
+
+/** Hoje (AAAA-MM-DD) no fuso do Brasil, independente do fuso do servidor. */
+export function todayDateOnly(): string {
     return new Intl.DateTimeFormat('en-CA', {
-        timeZone: 'America/Sao_Paulo',
+        timeZone: TIME_ZONE,
         year: 'numeric',
         month: '2-digit',
+        day: '2-digit',
     }).format(new Date());
+}
+
+/** Mês atual (AAAA-MM) no fuso do Brasil. */
+export function currentMonth(): string {
+    return todayDateOnly().slice(0, 7);
 }
 
 /** Intervalo [início, fim) do mês, para filtrar colunas DATE. */
@@ -20,6 +28,14 @@ export function monthRange(month = currentMonth()) {
         start: new Date(Date.UTC(year, m - 1, 1)),
         end: new Date(Date.UTC(year, m, 1)),
     };
+}
+
+/** Vencimento no mês: dia 31 em fevereiro vira o último dia do mês. */
+export function dueDateFor(month: string, dayOfMonth: number): string {
+    const [year, m] = month.split('-').map(Number);
+    const lastDay = new Date(Date.UTC(year, m, 0)).getUTCDate();
+    const day = Math.min(dayOfMonth, lastDay);
+    return `${month}-${String(day).padStart(2, '0')}`;
 }
 
 /** "2026-12-05" → Date em UTC, rejeitando datas que não existem (ex.: 2026-02-31). */
