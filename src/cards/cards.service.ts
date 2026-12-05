@@ -214,6 +214,46 @@ export class CardsService {
         return this.findInvoice(userId, id, month);
     }
 
+    /**
+     * Faturas de todos os cartões que ainda têm valor a pagar, inclusive as futuras
+     * (parcelas já lançadas). Usado pela Previsão: é quando o dinheiro sai da conta.
+     */
+    async outstandingInvoices(userId: string) {
+        const cards = await this.prisma.account.findMany({
+            where: { userId, type: AccountType.CREDIT_CARD },
+            include: CARD_INCLUDE,
+        });
+        const movements = await this.loadMovements(userId, cards);
+        const today = todayDateOnly();
+
+        const result: {
+            cardId: string;
+            cardName: string;
+            month: string;
+            dueDate: string;
+            status: InvoiceStatus;
+            remaining: number;
+        }[] = [];
+
+        for (const card of cards) {
+            const list = movements.get(card.id) ?? [];
+            for (const month of new Set(list.map((m) => m.invoiceMonth))) {
+                const invoice = this.buildInvoice(card, month, list, today);
+                if (invoice.remaining.lte(EPSILON)) continue;
+                result.push({
+                    cardId: card.id,
+                    cardName: card.name,
+                    month,
+                    dueDate: invoice.dueDate,
+                    status: invoice.status,
+                    remaining: invoice.remaining.toNumber(),
+                });
+            }
+        }
+
+        return result.sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+    }
+
     // ─── Helpers ────────────────────────────────────────────────────────────
     async findCard(userId: string, id: string): Promise<CardRow> {
         const card = await this.prisma.account.findFirst({

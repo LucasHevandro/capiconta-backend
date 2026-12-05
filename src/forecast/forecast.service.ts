@@ -3,7 +3,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AccountsService } from '../accounts/accounts.service';
 import { RecurrencesService } from '../recurrences/recurrences.service';
 import { PayoffPlanService } from '../debts/payoff-plan.service';
-import { TransactionType } from '../generated/prisma/client';
+import { CardsService } from '../cards/cards.service';
+import { AccountType, TransactionType } from '../generated/prisma/client';
 import {
     currentMonth,
     formatDateOnly,
@@ -18,6 +19,8 @@ const money = (value: number) => round(value).toFixed(2);
 
 type VariableBasis = 'LAST_MONTHS' | 'CURRENT_MONTH_PACE' | 'MANUAL' | 'NONE';
 
+type OutstandingInvoice = Awaited<ReturnType<CardsService['outstandingInvoices']>>[number];
+
 @Injectable()
 export class ForecastService {
     constructor(
@@ -25,8 +28,13 @@ export class ForecastService {
         private accounts: AccountsService,
         private recurrences: RecurrencesService,
         private payoff: PayoffPlanService,
+        private cards: CardsService,
     ) { }
 
+    /**
+     * Fluxo de caixa: quanto entra e sai das CONTAS mês a mês.
+     * Cartão não entra no saldo inicial; o que sai da conta é a fatura, no mês do vencimento.
+     */
     async forecast(userId: string, query: ForecastQueryDto) {
         const count = query.months ?? 6;
         const start = currentMonth();
@@ -35,16 +43,33 @@ export class ForecastService {
         const debtExtra = query.debtExtra ?? 0;
         const strategy = query.strategy ?? 'AVALANCHE';
 
-        const [accounts, variable, recurrenceMonths, planned, simDebts, warnings] = await Promise.all([
+        const [accounts, variable, recurrenceMonths, planned, simDebts, invoices, warnings] = await Promise.all([
             this.accounts.findAll(userId),
             this.variableSpending(userId, start),
             Promise.all(months.map((m) => this.recurrences.findAll(userId, m))),
             this.plannedByMonth(userId, start, end),
             this.payoff.loadDebts(userId),
+            this.cards.outstandingInvoices(userId),
             this.warnings(userId),
         ]);
 
-        const startingBalance = accounts.reduce((sum, a) => sum + Number(a.balance), 0);
+        const startingBalance = accounts
+            .filter((a) => a.type !== AccountType.CREDIT_CARD)
+            .reduce((sum, a) => sum + Number(a.balance), 0);
+
+        // Faturas por mês de vencimento; fechadas/vencidas de antes entram no mês atual
+        const invoicesByMonth = new Map<string, OutstandingInvoice[]>();
+        for (const invoice of invoices) {
+            const month = invoice.month < start ? start : invoice.month;
+            if (month >= end) continue;
+            invoicesByMonth.set(month, [...(invoicesByMonth.get(month) ?? []), invoice]);
+        }
+        for (const invoice of invoices.filter((i) => i.status === 'OVERDUE')) {
+            const [, m, d] = invoice.dueDate.split('-');
+            warnings.push(
+                `A fatura do ${invoice.cardName} venceu em ${d}/${m} e ainda falta pagar R$ ${money(invoice.remaining).replace('.', ',')}. Ela entra no mês atual.`,
+            );
+        }
 
         const basis: VariableBasis =
             query.variableMonthly !== undefined ? 'MANUAL' : variable.basis;
@@ -63,7 +88,7 @@ export class ForecastService {
             let fixedIncome = 0;
             let fixedExpense = 0;
             for (const r of recurrence.items) {
-                // Já pago/recebido não entra: já está no saldo
+                // Já pago/recebido não entra: já está no saldo (ou, no cartão, na fatura)
                 if (!r.occurrence.applies || r.occurrence.transaction) continue;
                 const value = Number(r.expectedAmount);
                 if (r.type === TransactionType.INCOME) fixedIncome += value;
@@ -77,11 +102,14 @@ export class ForecastService {
                 0,
             );
 
+            const monthInvoices = invoicesByMonth.get(month) ?? [];
+            const cardInvoices = monthInvoices.reduce((sum, i) => sum + i.remaining, 0);
+
             const variableExpense =
                 index === 0 ? Math.max(0, variableMonthly - variable.spentThisMonth) : variableMonthly;
 
             const income = fixedIncome + plan.income;
-            const expense = fixedExpense + plan.expense + debtPayments + variableExpense;
+            const expense = fixedExpense + plan.expense + debtPayments + cardInvoices + variableExpense;
             const net = income - expense;
             balance += net;
 
@@ -94,10 +122,19 @@ export class ForecastService {
                 fixedExpense: money(fixedExpense),
                 plannedExpense: money(plan.expense),
                 debtPayments: money(debtPayments),
+                cardInvoices: money(cardInvoices),
                 variableExpense: money(variableExpense),
                 net: money(net),
                 endBalance: money(balance),
                 planned: plan.items.map((p) => ({ ...p, amount: money(p.amount) })),
+                invoices: monthInvoices.map((i) => ({
+                    cardId: i.cardId,
+                    cardName: i.cardName,
+                    invoiceMonth: i.month,
+                    dueDate: i.dueDate,
+                    status: i.status,
+                    amount: money(i.remaining),
+                })),
             };
         });
 
@@ -127,7 +164,8 @@ export class ForecastService {
     }
 
     /**
-     * Gasto do dia a dia: saídas pagas que não são conta fixa nem pagamento de dívida.
+     * Gasto do dia a dia: saídas pagas que não são conta fixa, pagamento de dívida
+     * nem parcela de compra parcelada (essas já entram pelas faturas).
      * Média dos últimos 3 meses completos que têm algum gasto; sem histórico,
      * projeta o ritmo do mês atual.
      */
@@ -141,6 +179,7 @@ export class ForecastService {
                 type: TransactionType.EXPENSE,
                 paid: true,
                 recurrenceId: null,
+                installmentGroupId: null,
                 debtPayment: { is: null },
                 date: { gte: from, lt: to },
             },
