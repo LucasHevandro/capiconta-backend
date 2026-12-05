@@ -10,6 +10,7 @@ import { CategoriesModule } from './categories/categories.module';
 import { TransactionsModule } from './transactions/transactions.module';
 import { RecurrencesModule } from './recurrences/recurrences.module';
 import { DebtsModule } from './debts/debts.module';
+import { ForecastModule } from './forecast/forecast.module';
 
 @Module({
   imports: [
@@ -23,6 +24,7 @@ import { DebtsModule } from './debts/debts.module';
     TransactionsModule,
     RecurrencesModule,
     DebtsModule,
+    ForecastModule,
   ],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
 })

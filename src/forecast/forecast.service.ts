@@ -1,0 +1,238 @@
+import { Injectable } from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service';
+import { AccountsService } from '../accounts/accounts.service';
+import { RecurrencesService } from '../recurrences/recurrences.service';
+import { PayoffPlanService } from '../debts/payoff-plan.service';
+import { TransactionType } from '../generated/prisma/client';
+import {
+    currentMonth,
+    formatDateOnly,
+    monthRange,
+    shiftMonth,
+    todayDateOnly,
+} from '../common/month';
+import type { ForecastQueryDto } from './dto/forecast-query.dto';
+
+const round = (value: number) => Math.round(value * 100) / 100;
+const money = (value: number) => round(value).toFixed(2);
+
+type VariableBasis = 'LAST_MONTHS' | 'CURRENT_MONTH_PACE' | 'MANUAL' | 'NONE';
+
+@Injectable()
+export class ForecastService {
+    constructor(
+        private prisma: PrismaService,
+        private accounts: AccountsService,
+        private recurrences: RecurrencesService,
+        private payoff: PayoffPlanService,
+    ) { }
+
+    async forecast(userId: string, query: ForecastQueryDto) {
+        const count = query.months ?? 6;
+        const start = currentMonth();
+        const months = Array.from({ length: count }, (_, i) => shiftMonth(start, i));
+        const end = shiftMonth(start, count);
+        const debtExtra = query.debtExtra ?? 0;
+        const strategy = query.strategy ?? 'AVALANCHE';
+
+        const [accounts, variable, recurrenceMonths, planned, simDebts, warnings] = await Promise.all([
+            this.accounts.findAll(userId),
+            this.variableSpending(userId, start),
+            Promise.all(months.map((m) => this.recurrences.findAll(userId, m))),
+            this.plannedByMonth(userId, start, end),
+            this.payoff.loadDebts(userId),
+            this.warnings(userId),
+        ]);
+
+        const startingBalance = accounts.reduce((sum, a) => sum + Number(a.balance), 0);
+
+        const basis: VariableBasis =
+            query.variableMonthly !== undefined ? 'MANUAL' : variable.basis;
+        const variableMonthly = query.variableMonthly ?? variable.estimate;
+
+        // Parcelas das dívidas pelo mesmo simulador do plano de quitação
+        const simulation = this.payoff.simulate(
+            simDebts,
+            debtExtra > 0 ? strategy : 'MINIMUM',
+            debtExtra,
+        );
+
+        let balance = startingBalance;
+        const items = months.map((month, index) => {
+            const recurrence = recurrenceMonths[index];
+            let fixedIncome = 0;
+            let fixedExpense = 0;
+            for (const r of recurrence.items) {
+                // Já pago/recebido não entra: já está no saldo
+                if (!r.occurrence.applies || r.occurrence.transaction) continue;
+                const value = Number(r.expectedAmount);
+                if (r.type === TransactionType.INCOME) fixedIncome += value;
+                else fixedExpense += value;
+            }
+
+            const plan = planned.get(month) ?? { income: 0, expense: 0, items: [] as { description: string; type: TransactionType; amount: number; date: string }[] };
+
+            const debtPayments = [...(simulation.paymentsByMonth.get(month)?.values() ?? [])].reduce(
+                (sum, v) => sum + v,
+                0,
+            );
+
+            const variableExpense =
+                index === 0 ? Math.max(0, variableMonthly - variable.spentThisMonth) : variableMonthly;
+
+            const income = fixedIncome + plan.income;
+            const expense = fixedExpense + plan.expense + debtPayments + variableExpense;
+            const net = income - expense;
+            balance += net;
+
+            return {
+                month,
+                income: money(income),
+                fixedIncome: money(fixedIncome),
+                plannedIncome: money(plan.income),
+                expense: money(expense),
+                fixedExpense: money(fixedExpense),
+                plannedExpense: money(plan.expense),
+                debtPayments: money(debtPayments),
+                variableExpense: money(variableExpense),
+                net: money(net),
+                endBalance: money(balance),
+                planned: plan.items.map((p) => ({ ...p, amount: money(p.amount) })),
+            };
+        });
+
+        const lowest = items.reduce((min, item) =>
+            Number(item.endBalance) < Number(min.endBalance) ? item : min,
+        );
+
+        return {
+            startMonth: start,
+            months: count,
+            startingBalance: money(startingBalance),
+            endBalance: items.at(-1)!.endBalance,
+            lowest: { month: lowest.month, balance: lowest.endBalance },
+            firstNegativeMonth: items.find((i) => Number(i.endBalance) < 0)?.month ?? null,
+            assumptions: {
+                variableMonthly: money(variableMonthly),
+                variableBasis: basis,
+                variableBasisMonths: variable.basisMonths,
+                variableSpentThisMonth: money(variable.spentThisMonth),
+                debtExtra: money(debtExtra),
+                strategy: debtExtra > 0 ? strategy : null,
+                debtsFreeMonth: simulation.payoffMonth,
+            },
+            warnings,
+            items,
+        };
+    }
+
+    /**
+     * Gasto do dia a dia: saídas pagas que não são conta fixa nem pagamento de dívida.
+     * Média dos últimos 3 meses completos que têm algum gasto; sem histórico,
+     * projeta o ritmo do mês atual.
+     */
+    private async variableSpending(userId: string, start: string) {
+        const from = monthRange(shiftMonth(start, -3)).start;
+        const to = monthRange(start).end;
+
+        const rows = await this.prisma.transaction.findMany({
+            where: {
+                userId,
+                type: TransactionType.EXPENSE,
+                paid: true,
+                recurrenceId: null,
+                debtPayment: { is: null },
+                date: { gte: from, lt: to },
+            },
+            select: { amount: true, date: true },
+        });
+
+        const byMonth = new Map<string, number>();
+        for (const row of rows) {
+            const month = formatDateOnly(row.date).slice(0, 7);
+            byMonth.set(month, (byMonth.get(month) ?? 0) + row.amount.toNumber());
+        }
+
+        const spentThisMonth = byMonth.get(start) ?? 0;
+        const previous = [1, 2, 3]
+            .map((i) => byMonth.get(shiftMonth(start, -i)))
+            .filter((v): v is number => v !== undefined);
+
+        if (previous.length > 0) {
+            return {
+                estimate: previous.reduce((s, v) => s + v, 0) / previous.length,
+                basis: 'LAST_MONTHS' as VariableBasis,
+                basisMonths: previous.length,
+                spentThisMonth,
+            };
+        }
+
+        if (spentThisMonth > 0) {
+            const today = todayDateOnly();
+            const day = Number(today.slice(8, 10));
+            const [y, m] = start.split('-').map(Number);
+            const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+            return {
+                // Ritmo até hoje projetado para o mês inteiro (mínimo: o já gasto)
+                estimate: Math.max(spentThisMonth, (spentThisMonth / Math.max(day, 1)) * daysInMonth),
+                basis: 'CURRENT_MONTH_PACE' as VariableBasis,
+                basisMonths: 0,
+                spentThisMonth,
+            };
+        }
+
+        return { estimate: 0, basis: 'NONE' as VariableBasis, basisMonths: 0, spentThisMonth };
+    }
+
+    /** Lançamentos previstos (não pagos e fora de conta fixa); atrasados entram no mês atual. */
+    private async plannedByMonth(userId: string, start: string, end: string) {
+        const rows = await this.prisma.transaction.findMany({
+            where: {
+                userId,
+                paid: false,
+                recurrenceId: null,
+                type: { in: [TransactionType.INCOME, TransactionType.EXPENSE] },
+                date: { lt: monthRange(end).start },
+            },
+            select: { description: true, type: true, amount: true, date: true },
+            orderBy: { date: 'asc' },
+        });
+
+        const result = new Map<
+            string,
+            { income: number; expense: number; items: { description: string; type: TransactionType; amount: number; date: string }[] }
+        >();
+
+        for (const row of rows) {
+            const date = formatDateOnly(row.date);
+            const month = date.slice(0, 7) < start ? start : date.slice(0, 7);
+            const bucket = result.get(month) ?? { income: 0, expense: 0, items: [] };
+            const amount = row.amount.toNumber();
+            if (row.type === TransactionType.INCOME) bucket.income += amount;
+            else bucket.expense += amount;
+            bucket.items.push({ description: row.description, type: row.type, amount, date });
+            result.set(month, bucket);
+        }
+
+        return result;
+    }
+
+    /** Situações que podem distorcer a previsão. */
+    private async warnings(userId: string) {
+        const warnings: string[] = [];
+
+        const debtLikeRecurrences = await this.prisma.recurrence.findMany({
+            where: { userId, active: true, category: { name: 'Dívidas' } },
+            select: { description: true },
+        });
+        if (debtLikeRecurrences.length > 0) {
+            warnings.push(
+                `Contas fixas na categoria "Dívidas" (${debtLikeRecurrences
+                    .map((r) => r.description)
+                    .join(', ')}): se a mesma parcela também está cadastrada em Dívidas, ela é contada duas vezes.`,
+            );
+        }
+
+        return warnings;
+    }
+}
