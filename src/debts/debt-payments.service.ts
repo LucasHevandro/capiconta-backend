@@ -22,6 +22,9 @@ import {
 
 const ZERO = new Prisma.Decimal(0);
 
+const CHANGED_MESSAGE =
+    'A dívida mudou enquanto o pagamento era registrado (talvez um envio repetido). Confira o saldo e tente de novo.';
+
 const KIND_LABEL: Record<DebtPaymentKind, string> = {
     REGULAR: 'Parcela',
     EXTRA: 'Amortização',
@@ -85,6 +88,18 @@ export class DebtPaymentsService {
             dto.kind === DebtPaymentKind.REGULAR && (debt.remainingInstallments ?? 0) > 0;
 
         await this.prisma.$transaction(async (tx) => {
+            // Trava otimista: o cálculo acima usou o saldo lido no início da requisição.
+            // Se a dívida mudou desde então (envio duplo, outra aba), nada é gravado.
+            const locked = await tx.debt.updateMany({
+                where: { id: debtId, updatedAt: debt.updatedAt },
+                data: {
+                    currentBalance: calc.balanceAfter,
+                    ...(paysOff && { status: DebtStatus.PAID_OFF, paidOffAt: new Date() }),
+                    ...(decrementRemaining && { remainingInstallments: { decrement: 1 } }),
+                },
+            });
+            if (locked.count === 0) throw new ConflictException(CHANGED_MESSAGE);
+
             const transaction = await tx.transaction.create({
                 data: {
                     userId,
@@ -117,15 +132,6 @@ export class DebtPaymentsService {
                     data: { paymentId: payment.id },
                 });
             }
-
-            await tx.debt.update({
-                where: { id: debtId },
-                data: {
-                    currentBalance: calc.balanceAfter,
-                    ...(paysOff && { status: DebtStatus.PAID_OFF, paidOffAt: new Date() }),
-                    ...(decrementRemaining && { remainingInstallments: { decrement: 1 } }),
-                },
-            });
         });
 
         return this.debts.findOne(userId, debtId);
@@ -163,11 +169,9 @@ export class DebtPaymentsService {
             debt.remainingInstallments < debt.totalInstallments;
 
         await this.prisma.$transaction(async (tx) => {
-            // Apagar o lançamento apaga o pagamento (cascade) e libera a parcela do cronograma (SetNull)
-            await tx.transaction.delete({ where: { id: latest.transactionId } });
-
-            await tx.debt.update({
-                where: { id: debtId },
+            // Mesma trava do registro: dois estornos ao mesmo tempo não restauram o saldo duas vezes
+            const locked = await tx.debt.updateMany({
+                where: { id: debtId, updatedAt: debt.updatedAt },
                 data: {
                     currentBalance: balanceBefore,
                     status: DebtStatus.ACTIVE,
@@ -175,6 +179,10 @@ export class DebtPaymentsService {
                     ...(incrementRemaining && { remainingInstallments: { increment: 1 } }),
                 },
             });
+            if (locked.count === 0) throw new ConflictException(CHANGED_MESSAGE);
+
+            // Apagar o lançamento apaga o pagamento (cascade) e libera a parcela do cronograma (SetNull)
+            await tx.transaction.delete({ where: { id: latest.transactionId } });
         });
 
         return this.debts.findOne(userId, debtId);

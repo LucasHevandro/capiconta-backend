@@ -197,18 +197,32 @@ export class CardsService {
         await this.resolvePaymentAccount(userId, accountId);
 
         const [year, m] = month.split('-');
-        await this.prisma.transaction.create({
-            data: {
-                userId,
-                type: TransactionType.TRANSFER,
-                amount,
-                description: `Fatura ${card.name} ${m}/${year}`,
-                date: toDateOnly(dto.date ?? todayDateOnly()),
-                paid: true,
-                accountId,
-                destinationAccountId: card.id,
-                invoiceMonth: month,
-            },
+        await this.prisma.$transaction(async (tx) => {
+            // Trava otimista: o restante foi calculado com o cartão lido no início da requisição.
+            // Dois pagamentos ao mesmo tempo (envio duplo) não passam ambos pela conferência.
+            const locked = await tx.account.updateMany({
+                where: { id: card.id, updatedAt: card.updatedAt },
+                data: { updatedAt: new Date() },
+            });
+            if (locked.count === 0) {
+                throw new ConflictException(
+                    'A fatura mudou enquanto o pagamento era registrado (talvez um envio repetido). Confira o valor e tente de novo.',
+                );
+            }
+
+            await tx.transaction.create({
+                data: {
+                    userId,
+                    type: TransactionType.TRANSFER,
+                    amount,
+                    description: `Fatura ${card.name} ${m}/${year}`,
+                    date: toDateOnly(dto.date ?? todayDateOnly()),
+                    paid: true,
+                    accountId,
+                    destinationAccountId: card.id,
+                    invoiceMonth: month,
+                },
+            });
         });
 
         return this.findInvoice(userId, id, month);
