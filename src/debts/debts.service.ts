@@ -96,6 +96,16 @@ export class DebtsService {
 
     // ─── CRUD ───────────────────────────────────────────────────────────────
     async create(userId: string, dto: CreateDebtDto) {
+        const data = await this.buildCreateData(userId, dto);
+        const debt = await this.prisma.debt.create({ data });
+        return this.findOne(userId, debt.id);
+    }
+
+    /**
+     * Dados de uma dívida nova, com conta, categoria e cronograma já validados.
+     * Separado do create para a renegociação criar o acordo dentro da própria transação.
+     */
+    async buildCreateData(userId: string, dto: CreateDebtDto): Promise<Prisma.DebtUncheckedCreateInput> {
         const accountId = await this.resolveAccount(userId, dto.accountId);
         const categoryId = await this.resolveCategory(userId, dto.categoryId);
         const schedule = this.normalizeSchedule(dto.installments ?? []);
@@ -105,29 +115,25 @@ export class DebtsService {
             throw new BadRequestException('Informe o valor da parcela (ou o pagamento mínimo).');
         }
 
-        const debt = await this.prisma.debt.create({
-            data: {
-                userId,
-                name: dto.name.trim(),
-                kind: dto.kind,
-                creditor: dto.creditor?.trim() || null,
-                currentBalance: dto.currentBalance,
-                originalAmount: dto.originalAmount ?? dto.currentBalance,
-                monthlyRate: this.percentToRate(dto.monthlyRate),
-                installmentAmount,
-                totalInstallments: dto.totalInstallments ?? (schedule.length || null),
-                remainingInstallments: dto.remainingInstallments ?? (schedule.length || null),
-                dueDay: dto.dueDay,
-                startDate: dto.startDate ? toDateOnly(dto.startDate) : null,
-                firstDueDate: dto.firstDueDate ? toDateOnly(dto.firstDueDate) : null,
-                notes: dto.notes?.trim() || null,
-                accountId,
-                categoryId,
-                installments: schedule.length ? { create: schedule } : undefined,
-            },
-        });
-
-        return this.findOne(userId, debt.id);
+        return {
+            userId,
+            name: dto.name.trim(),
+            kind: dto.kind,
+            creditor: dto.creditor?.trim() || null,
+            currentBalance: dto.currentBalance,
+            originalAmount: dto.originalAmount ?? dto.currentBalance,
+            monthlyRate: this.percentToRate(dto.monthlyRate),
+            installmentAmount,
+            totalInstallments: dto.totalInstallments ?? (schedule.length || null),
+            remainingInstallments: dto.remainingInstallments ?? (schedule.length || null),
+            dueDay: dto.dueDay,
+            startDate: dto.startDate ? toDateOnly(dto.startDate) : null,
+            firstDueDate: dto.firstDueDate ? toDateOnly(dto.firstDueDate) : null,
+            notes: dto.notes?.trim() || null,
+            accountId,
+            categoryId,
+            installments: schedule.length ? { create: schedule } : undefined,
+        };
     }
 
     async update(userId: string, id: string, dto: UpdateDebtDto) {

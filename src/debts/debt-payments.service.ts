@@ -25,6 +25,15 @@ const ZERO = new Prisma.Decimal(0);
 const CHANGED_MESSAGE =
     'A dívida mudou enquanto o pagamento era registrado (talvez um envio repetido). Confira o saldo e tente de novo.';
 
+/** Entrada do acordo já validada, pronta para gravar. */
+interface DownPaymentEntry {
+    amount: Prisma.Decimal;
+    balanceAfter: Prisma.Decimal;
+    accountId: string;
+    categoryId: string;
+    date: Date;
+}
+
 const KIND_LABEL: Record<DebtPaymentKind, string> = {
     REGULAR: 'Parcela',
     EXTRA: 'Amortização',
@@ -189,13 +198,16 @@ export class DebtPaymentsService {
     }
 
     // ─── Renegociar ─────────────────────────────────────────────────────────
+    /**
+     * Fecha a dívida antiga, cria o acordo e registra a entrada numa única transação:
+     * ou tudo acontece, ou nada muda. Tudo que pode dar errado é validado antes.
+     */
     async renegotiate(userId: string, debtId: string, dto: RenegotiateDebtDto) {
         const old = await this.debts.findOwned(userId, debtId);
         this.assertActive(old);
 
         const { downPayment, ...agreement } = dto;
-
-        const created = await this.debts.create(userId, {
+        const data = await this.debts.buildCreateData(userId, {
             ...agreement,
             name: agreement.name ?? `${old.name} (acordo)`,
             kind: agreement.kind ?? old.kind,
@@ -204,33 +216,88 @@ export class DebtPaymentsService {
             categoryId: agreement.categoryId ?? old.categoryId,
         });
 
-        try {
-            await this.prisma.$transaction([
-                this.prisma.debt.update({
-                    where: { id: created.id },
-                    data: { renegotiatedFromId: old.id },
-                }),
-                this.prisma.debt.update({
-                    where: { id: old.id },
-                    data: { status: DebtStatus.RENEGOTIATED },
-                }),
-            ]);
-        } catch (error) {
-            // Desfaz o acordo criado se não deu para ligar as duas dívidas
-            await this.prisma.debt.delete({ where: { id: created.id } });
-            throw error;
-        }
-
+        // Entrada: mesma regra do pagamento, conferida antes de gravar qualquer coisa
+        let entry: DownPaymentEntry | null = null;
         if (downPayment) {
-            return this.register(userId, created.id, {
-                kind: DebtPaymentKind.DOWN_PAYMENT,
-                amount: downPayment.amount,
-                date: downPayment.date,
-                accountId: downPayment.accountId,
-            });
+            const amount = new Prisma.Decimal(downPayment.amount);
+            const balanceAfter = new Prisma.Decimal(agreement.currentBalance).minus(amount);
+            if (balanceAfter.lt(0)) {
+                throw new BadRequestException(
+                    `A entrada é maior que o valor do acordo (R$ ${new Prisma.Decimal(agreement.currentBalance).toFixed(2)}).`,
+                );
+            }
+
+            const accountId = downPayment.accountId ?? data.accountId;
+            if (!accountId) throw new BadRequestException('Escolha a conta usada na entrada.');
+            const account = await this.accounts.findOwned(userId, accountId);
+            if (account.archived) {
+                throw new BadRequestException(`A conta "${account.name}" está arquivada.`);
+            }
+            if (!data.categoryId) {
+                throw new BadRequestException(
+                    'Defina a categoria dos pagamentos do acordo (ex.: Dívidas) para registrar a entrada.',
+                );
+            }
+
+            entry = {
+                amount,
+                balanceAfter,
+                accountId,
+                categoryId: data.categoryId,
+                date: toDateOnly(downPayment.date ?? todayDateOnly()),
+            };
         }
 
-        return this.debts.findOne(userId, created.id);
+        const createdId = await this.prisma.$transaction(async (tx) => {
+            // A antiga só fecha se ninguém mexeu nela desde a leitura (envio duplo, outra aba)
+            const closed = await tx.debt.updateMany({
+                where: { id: old.id, updatedAt: old.updatedAt, status: DebtStatus.ACTIVE },
+                data: { status: DebtStatus.RENEGOTIATED },
+            });
+            if (closed.count === 0) throw new ConflictException(CHANGED_MESSAGE);
+
+            const created = await tx.debt.create({
+                data: {
+                    ...data,
+                    renegotiatedFromId: old.id,
+                    ...(entry && {
+                        currentBalance: entry.balanceAfter,
+                        ...(entry.balanceAfter.lte(0) && { status: DebtStatus.PAID_OFF, paidOffAt: new Date() }),
+                    }),
+                },
+            });
+
+            if (entry) {
+                const transaction = await tx.transaction.create({
+                    data: {
+                        userId,
+                        type: TransactionType.EXPENSE,
+                        amount: entry.amount,
+                        description: `${KIND_LABEL.DOWN_PAYMENT} · ${created.name}`,
+                        date: entry.date,
+                        paid: true,
+                        accountId: entry.accountId,
+                        categoryId: entry.categoryId,
+                    },
+                });
+                await tx.debtPayment.create({
+                    data: {
+                        debtId: created.id,
+                        transactionId: transaction.id,
+                        kind: DebtPaymentKind.DOWN_PAYMENT,
+                        amount: entry.amount,
+                        interest: ZERO,
+                        principal: entry.amount,
+                        balanceAfter: entry.balanceAfter,
+                        paidAt: entry.date,
+                    },
+                });
+            }
+
+            return created.id;
+        });
+
+        return this.debts.findOne(userId, createdId);
     }
 
     // ─── Cálculo ────────────────────────────────────────────────────────────
