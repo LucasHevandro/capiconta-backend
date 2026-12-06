@@ -39,3 +39,20 @@ export function invoiceMonthFor(date: string, cycle: CardCycle): string {
     }
     return month;
 }
+
+/**
+ * Crédito que chega à fatura do mês: o que sobrou das faturas anteriores
+ * (pagamento a mais, estorno maior que as compras), menos o que as próprias
+ * faturas seguintes já consumiram.
+ *
+ * netByMonth: por fatura, compras − estornos − pagamentos, em centavos.
+ * Fatura anterior em aberto não passa dívida adiante: ela continua pendente na própria fatura.
+ */
+export function carriedCreditCents(netByMonth: Map<string, number>, month: string): number {
+    let carry = 0;
+    for (const previous of [...netByMonth.keys()].sort()) {
+        if (previous >= month) break;
+        carry = Math.max(0, carry - netByMonth.get(previous)!);
+    }
+    return carry;
+}

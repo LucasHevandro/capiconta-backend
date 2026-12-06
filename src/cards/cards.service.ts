@@ -7,7 +7,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { AccountType, Prisma, TransactionType } from '../generated/prisma/client';
 import { MONTH_REGEX, formatDateOnly, toDateOnly, todayDateOnly } from '../common/month';
-import { cardCycle, closingDateFor, dueDateForInvoice, invoiceMonthFor } from './invoice';
+import { carriedCreditCents, cardCycle, closingDateFor, dueDateForInvoice, invoiceMonthFor } from './invoice';
 import { CreateCardDto } from './dto/create-card.dto';
 import { UpdateCardDto } from './dto/update-card.dto';
 import { PayInvoiceDto } from './dto/pay-invoice.dto';
@@ -360,8 +360,11 @@ export class CardsService {
             else paid = paid.plus(m.row.amount);
         }
 
+        // Sobra das faturas anteriores (pagamento a mais, estorno) abate esta
+        const previousCredit = new Prisma.Decimal(carriedCreditCents(this.netByMonth(movements), month)).dividedBy(100);
+
         const total = charges.minus(credits);
-        const rawRemaining = total.minus(paid);
+        const rawRemaining = total.minus(paid).minus(previousCredit);
         const remaining = rawRemaining.lt(0) ? ZERO : rawRemaining;
         const closingDate = closingDateFor(month, cycle);
         const dueDate = dueDateForInvoice(month, cycle);
@@ -373,7 +376,18 @@ export class CardsService {
         else if (paid.gt(0)) status = 'PARTIAL';
         else status = 'CLOSED';
 
-        return { month, closingDate, dueDate, status, total, paid, remaining, items };
+        return { month, closingDate, dueDate, status, total, paid, previousCredit, remaining, items };
+    }
+
+    /** Por fatura: compras − estornos − pagamentos, em centavos (positivo = falta pagar). */
+    private netByMonth(movements: Movement[]) {
+        const net = new Map<string, number>();
+        for (const m of movements) {
+            const cents = m.row.amount.times(100).toNumber();
+            const signed = m.kind === 'CHARGE' ? cents : -cents;
+            net.set(m.invoiceMonth, (net.get(m.invoiceMonth) ?? 0) + signed);
+        }
+        return net;
     }
 
     private summary(invoice: ReturnType<CardsService['buildInvoice']>) {
@@ -384,6 +398,8 @@ export class CardsService {
             status: invoice.status,
             total: invoice.total.toFixed(2),
             paid: invoice.paid.toFixed(2),
+            /** Crédito que veio das faturas anteriores e abateu esta */
+            previousCredit: invoice.previousCredit.toFixed(2),
             remaining: invoice.remaining.toFixed(2),
             itemsCount: invoice.items.filter((m) => m.kind !== 'PAYMENT').length,
         };

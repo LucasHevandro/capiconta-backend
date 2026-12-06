@@ -1,4 +1,4 @@
-import { cardCycle, closingDateFor, dueDateForInvoice, invoiceMonthFor } from './invoice';
+import { carriedCreditCents, cardCycle, closingDateFor, dueDateForInvoice, invoiceMonthFor } from './invoice';
 
 describe('fatura que fecha e vence no mesmo mês (fecha 3, vence 10)', () => {
     const cycle = { closingDay: 3, dueDay: 10 };
@@ -57,5 +57,40 @@ describe('cardCycle', () => {
     it('usa os padrões quando o cartão não tem dias', () => {
         expect(cardCycle({ closingDay: null, dueDay: null })).toEqual({ closingDay: 1, dueDay: 10 });
         expect(cardCycle({ closingDay: 3, dueDay: 10 })).toEqual({ closingDay: 3, dueDay: 10 });
+    });
+});
+
+describe('carriedCreditCents (R4: crédito passa para a fatura seguinte)', () => {
+    const net = (entries: [string, number][]) => new Map(entries);
+
+    it('sem faturas anteriores não há crédito', () => {
+        expect(carriedCreditCents(net([['2026-12', 30000]]), '2026-12')).toBe(0);
+    });
+
+    it('pagamento a mais vira crédito na fatura seguinte', () => {
+        // dezembro: compras de 300, pagou 350 → sobra 50
+        expect(carriedCreditCents(net([['2026-12', -5000], ['2027-01', 20000]]), '2027-01')).toBe(5000);
+    });
+
+    it('o crédito é consumido pela fatura que o recebe', () => {
+        // sobra 50 em dez.; jan. deve 200 e usa os 50; fev. não recebe nada
+        const months = net([['2026-12', -5000], ['2027-01', 20000], ['2027-02', 10000]]);
+        expect(carriedCreditCents(months, '2027-02')).toBe(0);
+    });
+
+    it('crédito maior que a fatura seguinte continua passando adiante', () => {
+        // sobra 500 em dez.; jan. deve 200 → fev. recebe 300
+        const months = net([['2026-12', -50000], ['2027-01', 20000], ['2027-02', 10000]]);
+        expect(carriedCreditCents(months, '2027-02')).toBe(30000);
+    });
+
+    it('fatura anterior em aberto não vira dívida na seguinte', () => {
+        const months = net([['2026-12', 30000], ['2027-01', 10000]]);
+        expect(carriedCreditCents(months, '2027-01')).toBe(0);
+    });
+
+    it('meses sem movimento no meio não perdem o crédito', () => {
+        const months = net([['2026-10', -4000], ['2027-01', 10000]]);
+        expect(carriedCreditCents(months, '2027-01')).toBe(4000);
     });
 });
