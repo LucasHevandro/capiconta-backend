@@ -1,4 +1,11 @@
-import { carriedCreditCents, cardCycle, closingDateFor, dueDateForInvoice, invoiceMonthFor } from './invoice';
+import {
+    carriedCreditCents,
+    cardCycle,
+    closingDateFor,
+    dueDateForInvoice,
+    invoiceMonthFor,
+    invoiceMonthForAccount,
+} from './invoice';
 
 describe('fatura que fecha e vence no mesmo mês (fecha 3, vence 10)', () => {
     const cycle = { closingDay: 3, dueDay: 10 };
@@ -57,6 +64,16 @@ describe('cardCycle', () => {
     it('usa os padrões quando o cartão não tem dias', () => {
         expect(cardCycle({ closingDay: null, dueDay: null })).toEqual({ closingDay: 1, dueDay: 10 });
         expect(cardCycle({ closingDay: 3, dueDay: 10 })).toEqual({ closingDay: 3, dueDay: 10 });
+    });
+});
+
+describe('invoiceMonthForAccount', () => {
+    it('cartão de crédito usa a fatura pela data e pelos dias do cartão', () => {
+        expect(invoiceMonthForAccount({ type: 'CREDIT_CARD', closingDay: 3, dueDay: 10 }, '2026-12-03')).toBe('2027-01');
+    });
+
+    it('conta comum não tem fatura', () => {
+        expect(invoiceMonthForAccount({ type: 'CHECKING', closingDay: null, dueDay: null }, '2026-12-03')).toBeNull();
     });
 });
 

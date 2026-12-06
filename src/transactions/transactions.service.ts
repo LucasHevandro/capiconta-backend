@@ -251,14 +251,16 @@ export class TransactionsService {
             previous,
         );
 
-        // Recalcula a fatura só se algo que a define mudou
-        const placementChanged =
-            dto.type !== undefined ||
-            dto.accountId !== undefined ||
-            dto.destinationAccountId !== undefined ||
-            dto.date !== undefined ||
-            dto.invoiceMonth !== undefined;
+        // Recalcula a fatura só se algo que a define mudou de fato. O formulário reenvia
+        // todos os campos; comparar com o que já está gravado evita mover a compra de
+        // fatura quando só a descrição foi corrigida.
         const date = dto.date ?? formatDateOnly(current.date);
+        const placementChanged =
+            type !== current.type ||
+            refs.accountId !== current.accountId ||
+            refs.destinationAccountId !== current.destinationAccountId ||
+            date !== formatDateOnly(current.date) ||
+            (dto.invoiceMonth !== undefined && dto.invoiceMonth !== current.invoiceMonth);
         const invoiceMonth = placementChanged
             ? this.invoiceMonth(type, origin, destination, date, dto.invoiceMonth)
             : undefined;

@@ -30,6 +30,18 @@ export function dueDateForInvoice(invoiceMonth: string, cycle: CardCycle): strin
     return dueDateFor(invoiceMonth, cycle.dueDay);
 }
 
+/**
+ * Fatura de um lançamento numa conta: só cartão de crédito tem fatura.
+ * Usado por todo lugar que cria lançamento (conta fixa, pagamento de dívida…)
+ * para a fatura ficar gravada e não mudar se os dias do cartão mudarem depois.
+ */
+export function invoiceMonthForAccount(
+    account: { type: string; closingDay: number | null; dueDay: number | null },
+    date: string,
+): string | null {
+    return account.type === 'CREDIT_CARD' ? invoiceMonthFor(date, cardCycle(account)) : null;
+}
+
 /** Fatura em que cai uma compra feita na data: a primeira que fecha depois dela. */
 export function invoiceMonthFor(date: string, cycle: CardCycle): string {
     let month = date.slice(0, 7);

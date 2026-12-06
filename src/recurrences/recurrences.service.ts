@@ -21,6 +21,7 @@ import {
     toDateOnly,
     todayDateOnly,
 } from '../common/month';
+import { invoiceMonthForAccount } from '../cards/invoice';
 import { CreateRecurrenceDto } from './dto/create-recurrence.dto';
 import { UpdateRecurrenceDto } from './dto/update-recurrence.dto';
 import { PayRecurrenceDto } from './dto/pay-recurrence.dto';
@@ -163,11 +164,9 @@ export class RecurrencesService {
         }
 
         const accountId = dto.accountId ?? recurrence.accountId;
-        if (dto.accountId && dto.accountId !== recurrence.accountId) {
-            const account = await this.accounts.findOwned(userId, dto.accountId);
-            if (account.archived) {
-                throw new BadRequestException(`A conta "${account.name}" está arquivada.`);
-            }
+        const account = await this.accounts.findOwned(userId, accountId);
+        if (account.archived && accountId !== recurrence.accountId) {
+            throw new BadRequestException(`A conta "${account.name}" está arquivada.`);
         }
 
         const expected = (await this.expectedAmounts(userId, [recurrence])).get(id) ?? recurrence.amount;
@@ -188,6 +187,8 @@ export class RecurrencesService {
                     categoryId: recurrence.categoryId,
                     recurrenceId: recurrence.id,
                     referenceMonth: dto.month,
+                    // Conta fixa paga no cartão: grava a fatura (não muda se os dias do cartão mudarem)
+                    invoiceMonth: invoiceMonthForAccount(account, date),
                 },
             });
         } catch (error) {

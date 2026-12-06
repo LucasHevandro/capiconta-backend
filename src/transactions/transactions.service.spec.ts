@@ -1,0 +1,86 @@
+import { TransactionsService } from './transactions.service';
+
+/**
+ * R5 do code review: o formulário reenvia todos os campos na edição. A fatura só pode
+ * ser recalculada quando algo que a define mudou de fato (data, conta, tipo).
+ */
+
+const card = { id: 'cartao', name: 'Cartão', type: 'CREDIT_CARD', closingDay: 3, dueDay: 10, archived: false };
+
+// Compra de 02/12 que, por um fechamento antigo, ficou gravada na fatura de janeiro
+const current = {
+    id: 'compra',
+    type: 'EXPENSE',
+    amount: { toFixed: () => '100.00' },
+    description: 'Mercado',
+    date: new Date('2026-12-02T00:00:00.000Z'),
+    paid: true,
+    notes: null,
+    accountId: 'cartao',
+    destinationAccountId: null,
+    categoryId: 'cat',
+    recurrenceId: null,
+    referenceMonth: null,
+    invoiceMonth: '2027-01',
+    installmentGroupId: null,
+    installmentNumber: null,
+    installmentTotal: null,
+    account: { id: 'cartao', name: 'Cartão', type: 'CREDIT_CARD' },
+    destinationAccount: null,
+    category: { id: 'cat', name: 'Mercado', kind: 'EXPENSE', color: null },
+    debtPayment: null,
+    createdAt: new Date(),
+};
+
+function setup() {
+    const prisma = {
+        transaction: {
+            findFirst: jest.fn().mockResolvedValue(current),
+            update: jest.fn().mockResolvedValue(current),
+            updateMany: jest.fn(),
+        },
+    };
+    const accounts = { findOwned: jest.fn().mockResolvedValue(card) };
+    const categories = { findOwned: jest.fn().mockResolvedValue({ id: 'cat', name: 'Mercado', kind: 'EXPENSE', archived: false }) };
+    const service = new TransactionsService(prisma as never, accounts as never, categories as never);
+    return { service, prisma };
+}
+
+// O que o formulário manda ao salvar sem mexer em data, conta ou tipo
+const sameForm = {
+    type: 'EXPENSE',
+    amount: 100,
+    description: 'Mercado do mês',
+    date: '2026-12-02',
+    paid: true,
+    accountId: 'cartao',
+    destinationAccountId: null,
+    categoryId: 'cat',
+} as never;
+
+describe('TransactionsService.update e a fatura', () => {
+    it('reenviar o formulário com a mesma data e conta não move a compra de fatura', async () => {
+        const { service, prisma } = setup();
+
+        await service.update('u1', 'compra', sameForm);
+
+        expect(prisma.transaction.update.mock.calls[0][0].data.invoiceMonth).toBeUndefined();
+    });
+
+    it('mudar a data recalcula a fatura', async () => {
+        const { service, prisma } = setup();
+
+        await service.update('u1', 'compra', { ...(sameForm as object), date: '2026-12-05' } as never);
+
+        // depois do fechamento (dia 3): fatura de janeiro
+        expect(prisma.transaction.update.mock.calls[0][0].data.invoiceMonth).toBe('2027-01');
+    });
+
+    it('fatura informada de propósito é respeitada', async () => {
+        const { service, prisma } = setup();
+
+        await service.update('u1', 'compra', { ...(sameForm as object), invoiceMonth: '2027-02' } as never);
+
+        expect(prisma.transaction.update.mock.calls[0][0].data.invoiceMonth).toBe('2027-02');
+    });
+});

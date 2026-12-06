@@ -12,7 +12,8 @@ import {
     Prisma,
     TransactionType,
 } from '../generated/prisma/client';
-import { toDateOnly, todayDateOnly } from '../common/month';
+import { formatDateOnly, toDateOnly, todayDateOnly } from '../common/month';
+import { invoiceMonthForAccount } from '../cards/invoice';
 import { DebtsService, type DebtWithRelations } from './debts.service';
 import {
     CreateDebtPaymentDto,
@@ -32,6 +33,8 @@ interface DownPaymentEntry {
     accountId: string;
     categoryId: string;
     date: Date;
+    /** Fatura, se a entrada for paga no cartão */
+    invoiceMonth: string | null;
 }
 
 const KIND_LABEL: Record<DebtPaymentKind, string> = {
@@ -119,6 +122,7 @@ export class DebtPaymentsService {
                     paid: true,
                     accountId,
                     categoryId: debt.categoryId,
+                    invoiceMonth: invoiceMonthForAccount(account, formatDateOnly(date)),
                 },
             });
 
@@ -239,12 +243,14 @@ export class DebtPaymentsService {
                 );
             }
 
+            const date = downPayment.date ?? todayDateOnly();
             entry = {
                 amount,
                 balanceAfter,
                 accountId,
                 categoryId: data.categoryId,
-                date: toDateOnly(downPayment.date ?? todayDateOnly()),
+                date: toDateOnly(date),
+                invoiceMonth: invoiceMonthForAccount(account, date),
             };
         }
 
@@ -278,6 +284,7 @@ export class DebtPaymentsService {
                         paid: true,
                         accountId: entry.accountId,
                         categoryId: entry.categoryId,
+                        invoiceMonth: entry.invoiceMonth,
                     },
                 });
                 await tx.debtPayment.create({
