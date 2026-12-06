@@ -35,6 +35,7 @@ const TRANSACTION_INCLUDE = {
     destinationAccount: { select: { id: true, name: true, type: true } },
     category: { select: { id: true, name: true, kind: true, color: true } },
     debtPayment: { select: { id: true } },
+    goalContribution: { select: { id: true } },
 } satisfies Prisma.TransactionInclude;
 
 type TransactionWithRelations = Prisma.TransactionGetPayload<{
@@ -329,11 +330,20 @@ export class TransactionsService {
         return transaction;
     }
 
-    /** Pagamento de dívida mexe no saldo da dívida: só pode ser alterado pela tela de Dívidas. */
+    /**
+     * Lançamentos gerados por outra tela só mudam por ela:
+     * - pagamento de dívida mexe no saldo da dívida;
+     * - aporte/retirada de meta é o valor guardado na meta (excluir aqui apagaria o aporte junto).
+     */
     private assertEditable(transaction: TransactionWithRelations) {
         if (transaction.debtPayment) {
             throw new ConflictException(
                 'Este lançamento é um pagamento de dívida. Altere ou estorne pela tela de Dívidas.',
+            );
+        }
+        if (transaction.goalContribution) {
+            throw new ConflictException(
+                'Este lançamento é um aporte ou retirada de meta. Para desfazer, use o histórico da meta em Metas.',
             );
         }
     }
@@ -462,6 +472,7 @@ export class TransactionsService {
                 }
                 : null,
             isDebtPayment: Boolean(t.debtPayment),
+            isGoalContribution: Boolean(t.goalContribution),
             createdAt: t.createdAt,
         };
     }

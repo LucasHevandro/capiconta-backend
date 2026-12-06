@@ -1,3 +1,4 @@
+import { ConflictException } from '@nestjs/common';
 import { TransactionsService } from './transactions.service';
 
 /**
@@ -38,6 +39,7 @@ function setup() {
             findFirst: jest.fn().mockResolvedValue(current),
             update: jest.fn().mockResolvedValue(current),
             updateMany: jest.fn(),
+            delete: jest.fn(),
         },
     };
     const accounts = { findOwned: jest.fn().mockResolvedValue(card) };
@@ -82,5 +84,37 @@ describe('TransactionsService.update e a fatura', () => {
         await service.update('u1', 'compra', { ...(sameForm as object), invoiceMonth: '2027-02' } as never);
 
         expect(prisma.transaction.update.mock.calls[0][0].data.invoiceMonth).toBe('2027-02');
+    });
+});
+
+describe('lançamentos de outras telas não mudam em Lançamentos', () => {
+    // R6 do code review: excluir a transferência de um aporte apagava o aporte em cascata
+    const goalTransfer = { ...current, type: 'TRANSFER', goalContribution: { id: 'aporte' } };
+
+    it('aporte de meta não pode ser editado', async () => {
+        const { service, prisma } = setup();
+        prisma.transaction.findFirst.mockResolvedValue(goalTransfer);
+
+        await expect(service.update('u1', 'compra', sameForm)).rejects.toThrow(ConflictException);
+        expect(prisma.transaction.update).not.toHaveBeenCalled();
+    });
+
+    it('aporte de meta não pode ser excluído', async () => {
+        const { service, prisma } = setup();
+        prisma.transaction.findFirst.mockResolvedValue(goalTransfer);
+
+        await expect(service.remove('u1', 'compra')).rejects.toThrow(
+            'Este lançamento é um aporte ou retirada de meta. Para desfazer, use o histórico da meta em Metas.',
+        );
+        expect(prisma.transaction.delete).not.toHaveBeenCalled();
+    });
+
+    it('a resposta marca o lançamento como aporte de meta', async () => {
+        const { service, prisma } = setup();
+        prisma.transaction.findFirst.mockResolvedValue(goalTransfer);
+
+        const result = await service.findOne('u1', 'compra');
+
+        expect(result.isGoalContribution).toBe(true);
     });
 });
