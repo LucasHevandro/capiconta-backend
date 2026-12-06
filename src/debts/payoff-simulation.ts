@@ -59,7 +59,15 @@ export function simulatePayoff(
     const extraMonthly = options.extraMonthly ?? 0;
     const lumps = options.lumps ?? new Map<string, number>();
 
-    const state = debts.map((d) => ({ ...d, b: d.balance, interest: 0, paid: 0, payoffMonth: null as string | null }));
+    const firstMonth = options.fromMonth ?? currentMonth();
+    const state = debts.map((d) => ({
+        ...d,
+        schedule: d.schedule ? foldOverdue(d.schedule, firstMonth) : null,
+        b: d.balance,
+        interest: 0,
+        paid: 0,
+        payoffMonth: null as string | null,
+    }));
     const timeline: SimulationResult['timeline'] = [];
     const paymentsByMonth = new Map<string, Map<string, number>>();
 
@@ -69,7 +77,7 @@ export function simulatePayoff(
         return d.installment;
     };
 
-    let month = options.fromMonth ?? currentMonth();
+    let month = firstMonth;
     let lastMonth: string | null = null;
 
     for (let i = 0; i < MAX_MONTHS; i++) {
@@ -149,4 +157,19 @@ export function simulatePayoff(
             totalPaid: d.paid,
         })),
     };
+}
+
+/**
+ * Parcelas do cronograma que venceram antes do primeiro mês simulado e não
+ * foram pagas continuam devidas: entram somadas no primeiro mês.
+ */
+function foldOverdue(schedule: Map<string, number>, firstMonth: string): Map<string, number> {
+    const result = new Map<string, number>();
+    let overdue = 0;
+    for (const [month, amount] of schedule) {
+        if (month < firstMonth) overdue += amount;
+        else result.set(month, amount);
+    }
+    if (overdue > 0) result.set(firstMonth, (result.get(firstMonth) ?? 0) + overdue);
+    return result;
 }

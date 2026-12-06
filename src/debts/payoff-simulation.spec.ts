@@ -103,8 +103,8 @@ describe('simulatePayoff', () => {
     });
 
     // R2 do code review: parcelas vencidas e não pagas de meses anteriores
-    // somem da simulação. Este teste passa a valer quando a correção entrar.
-    it.failing('parcelas vencidas do cronograma entram no primeiro mês simulado', () => {
+    // sumiam da simulação (previsão e plano de quitação).
+    it('parcelas vencidas do cronograma entram no primeiro mês simulado', () => {
         const schedule = new Map([
             ['2026-12', 500], // venceu e não foi paga
             ['2027-01', 500],
@@ -114,5 +114,17 @@ describe('simulatePayoff', () => {
         });
         expect(result.paymentsByMonth.get('2027-01')?.get('a')).toBe(1000);
         expect(result.payoffMonth).toBe('2027-01');
+    });
+
+    it('parcela vencida não muda o cronograma original da dívida', () => {
+        const schedule = new Map([
+            ['2026-11', 200],
+            ['2027-02', 300],
+        ]);
+        simulatePayoff([debt({ id: 'a', schedule, startMonth: '2026-11' })], 'MINIMUM', { fromMonth: FROM });
+        expect([...schedule.entries()]).toEqual([
+            ['2026-11', 200],
+            ['2027-02', 300],
+        ]);
     });
 });
