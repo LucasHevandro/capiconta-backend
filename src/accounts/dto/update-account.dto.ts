@@ -1,10 +1,11 @@
 import { ApiPropertyOptional, PartialType } from '@nestjs/swagger';
-import { IsBoolean, IsOptional } from 'class-validator';
+import { IsBoolean } from 'class-validator';
 import { CreateAccountDto } from './create-account.dto';
+import { IsOptionalNotNull } from '../../common/validators/is-optional-not-null';
 
-export class UpdateAccountDto extends PartialType(CreateAccountDto) {
+export class UpdateAccountDto extends PartialType(CreateAccountDto, { skipNullProperties: false }) {
     @ApiPropertyOptional({ description: 'true arquiva, false reativa' })
-    @IsOptional()
+    @IsOptionalNotNull()
     @IsBoolean()
     archived?: boolean;
 }

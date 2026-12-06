@@ -16,6 +16,7 @@ import {
 } from 'class-validator';
 import { TransactionType } from '../../generated/prisma/client';
 import { DATE_REGEX, MONTH_REGEX } from '../../common/month';
+import { IsOptionalNotNull } from '../../common/validators/is-optional-not-null';
 
 export class CreateTransactionDto {
     @ApiProperty({ enum: TransactionType })
@@ -45,7 +46,7 @@ export class CreateTransactionDto {
         default: true,
         description: 'false = previsto, ainda não aconteceu. No cartão é sempre true.',
     })
-    @IsOptional()
+    @IsOptionalNotNull()
     @IsBoolean()
     paid?: boolean;
 

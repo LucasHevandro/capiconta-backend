@@ -16,6 +16,7 @@ import {
 } from 'class-validator';
 import { TransactionType } from '../../generated/prisma/client';
 import { DATE_REGEX } from '../../common/month';
+import { IsOptionalNotNull } from '../../common/validators/is-optional-not-null';
 
 export class CreateRecurrenceDto {
     @ApiProperty({ enum: [TransactionType.INCOME, TransactionType.EXPENSE] })
@@ -40,7 +41,7 @@ export class CreateRecurrenceDto {
         default: false,
         description: 'Valor varia todo mês (energia, água): a previsão usa a média dos últimos 3',
     })
-    @IsOptional()
+    @IsOptionalNotNull()
     @IsBoolean()
     variable?: boolean;
 

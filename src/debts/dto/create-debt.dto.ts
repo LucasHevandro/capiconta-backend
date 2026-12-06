@@ -19,6 +19,7 @@ import {
 } from 'class-validator';
 import { DebtKind } from '../../generated/prisma/client';
 import { DATE_REGEX } from '../../common/month';
+import { IsOptionalNotNull } from '../../common/validators/is-optional-not-null';
 
 export class InstallmentInputDto {
     @ApiPropertyOptional({ example: 1, description: 'Padrão: ordem na lista' })
@@ -75,7 +76,7 @@ export class CreateDebtDto {
     monthlyRate: number;
 
     @ApiPropertyOptional({ example: 620, description: 'Parcela fixa ou pagamento mínimo. Opcional se houver cronograma' })
-    @IsOptional()
+    @IsOptionalNotNull()
     @IsNumber({ maxDecimalPlaces: 2 })
     @Min(0)
     @Max(999_999_999)
