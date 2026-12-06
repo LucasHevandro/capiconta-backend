@@ -79,7 +79,7 @@ export class AuthService {
 
         if (!user.passwordHash) {
             throw new UnauthorizedException(
-                'Esta conta usa login com Google. Entre pelo botão do Google.',
+                'Esta conta entra pelo Google. Use o botão do Google ou crie uma senha em "Esqueci minha senha".',
             );
         }
 
@@ -109,11 +109,23 @@ export class AuthService {
         });
 
         if (user && !user.googleId) {
-            // Já existia cadastro com esse e-mail: vincula o Google à conta
-            user = await this.prisma.user.update({
-                where: { id: user.id },
-                data: { googleId, avatarUrl: user.avatarUrl ?? picture ?? null },
-            });
+            // Já existia cadastro com esse e-mail, feito com senha. O cadastro não confirma
+            // o e-mail, então quem criou a senha pode não ser o dono dele; o Google acabou
+            // de confirmar que esta pessoa é. A senha antiga deixa de valer e as sessões
+            // abertas são encerradas. Para voltar a ter senha: "Esqueci minha senha".
+            const [linked] = await this.prisma.$transaction([
+                this.prisma.user.update({
+                    where: { id: user.id },
+                    data: {
+                        googleId,
+                        passwordHash: null,
+                        avatarUrl: user.avatarUrl ?? picture ?? null,
+                    },
+                }),
+                this.prisma.refreshToken.deleteMany({ where: { userId: user.id } }),
+                this.prisma.passwordResetToken.deleteMany({ where: { userId: user.id } }),
+            ]);
+            user = linked;
         }
 
         if (!user) {
@@ -172,7 +184,9 @@ export class AuthService {
         const user = await this.prisma.user.findUnique({
             where: { email: this.normalizeEmail(rawEmail) },
         });
-        if (!user || !user.passwordHash) return response;
+        // Conta só com Google também recebe o link: ele vai para o e-mail confirmado
+        // pelo Google, então serve para criar uma senha.
+        if (!user) return response;
 
         const token = randomBytes(32).toString('hex');
 
