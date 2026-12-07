@@ -1,20 +1,19 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { ConfigService } from '@nestjs/config';
-import { createHash } from 'crypto';
 import type { Request } from 'express';
-import { PrismaService } from '../../prisma/prisma.service';
 
+/**
+ * Só confere a assinatura e a validade do JWT. O resto (token já trocado, reuso,
+ * sessão encerrada) é decidido no AuthService.refresh, numa operação atômica.
+ */
 @Injectable()
 export class JwtRefreshStrategy extends PassportStrategy(
     Strategy,
     'jwt-refresh',
 ) {
-    constructor(
-        private prisma: PrismaService,
-        configService: ConfigService,
-    ) {
+    constructor(configService: ConfigService) {
         super({
             jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
             ignoreExpiration: false,
@@ -23,23 +22,9 @@ export class JwtRefreshStrategy extends PassportStrategy(
         });
     }
 
-    async validate(req: Request, payload: { sub: string }) {
+    validate(req: Request, payload: { sub: string }) {
         const refreshToken =
             req.headers.authorization?.replace('Bearer ', '') ?? '';
-        const tokenHash = createHash('sha256').update(refreshToken).digest('hex');
-
-        const stored = await this.prisma.refreshToken.findUnique({
-            where: { tokenHash },
-        });
-
-        if (
-            !stored ||
-            stored.userId !== payload.sub ||
-            stored.expiresAt < new Date()
-        ) {
-            throw new UnauthorizedException('Refresh token inválido ou expirado');
-        }
-
         return { id: payload.sub, refreshToken };
     }
 }

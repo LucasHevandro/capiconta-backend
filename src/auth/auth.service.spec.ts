@@ -110,3 +110,110 @@ describe('conta que só entra pelo Google', () => {
         );
     });
 });
+
+
+/**
+ * A2 do code review: a renovação apagava o token antigo sem conferir se outra requisição
+ * já tinha usado o mesmo token (as duas ganhavam sessão), e um token vazado reusado
+ * depois da troca só levava 401, sem encerrar a sessão de quem o roubou.
+ */
+describe('AuthService.refresh', () => {
+    const NOW = new Date('2026-12-07T12:00:00.000Z');
+    const stored = (overrides: object = {}) => ({
+        id: 'rt-1',
+        userId: 'u1',
+        familyId: 'familia-1',
+        usedAt: null,
+        expiresAt: new Date('2026-12-14T12:00:00.000Z'),
+        ...overrides,
+    });
+
+    function setupRefresh(token = stored()) {
+        const tx = {
+            refreshToken: {
+                updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+                create: jest.fn(),
+                deleteMany: jest.fn(),
+            },
+        };
+        const prisma = {
+            user: { findUnique: jest.fn().mockResolvedValue({ id: 'u1', email: EMAIL }) },
+            refreshToken: { findUnique: jest.fn().mockResolvedValue(token), deleteMany: jest.fn(), create: jest.fn() },
+            $transaction: jest.fn((run: (client: typeof tx) => Promise<unknown>) => run(tx)),
+        };
+        const jwt = { sign: jest.fn(() => 'token-novo') };
+        const config = {
+            get: jest.fn((_key: string, fallback?: unknown) => fallback),
+            getOrThrow: jest.fn(() => 'segredo'),
+        };
+        const service = new AuthService(prisma as never, jwt as never, config as never, {} as never);
+        return { service, prisma, tx };
+    }
+
+    beforeEach(() => jest.useFakeTimers({ now: NOW, doNotFake: ['nextTick', 'setImmediate'] }));
+    afterEach(() => jest.useRealTimers());
+
+    it('troca o token uma vez só e mantém a nova na mesma sessão', async () => {
+        const { service, tx } = setupRefresh();
+
+        const result = await service.refresh('u1', 'token-antigo');
+
+        expect(tx.refreshToken.updateMany).toHaveBeenCalledWith({
+            where: { id: 'rt-1', usedAt: null },
+            data: { usedAt: NOW },
+        });
+        expect(tx.refreshToken.create.mock.calls[0][0].data).toMatchObject({ userId: 'u1', familyId: 'familia-1' });
+        expect(result).toEqual({ accessToken: 'token-novo', refreshToken: 'token-novo' });
+    });
+
+    it('duas requisições com o mesmo token: a que perde a corrida não ganha sessão', async () => {
+        const { service, tx } = setupRefresh();
+        tx.refreshToken.updateMany.mockResolvedValue({ count: 0 });
+
+        await expect(service.refresh('u1', 'token-antigo')).rejects.toThrow(UnauthorizedException);
+        expect(tx.refreshToken.create).not.toHaveBeenCalled();
+    });
+
+    it('token trocado há pouco (outra aba): recusa, mas não derruba a sessão', async () => {
+        const { service, prisma, tx } = setupRefresh(stored({ usedAt: new Date(NOW.getTime() - 10_000) }));
+
+        await expect(service.refresh('u1', 'token-antigo')).rejects.toThrow('Refresh token inválido ou expirado');
+        expect(prisma.refreshToken.deleteMany).not.toHaveBeenCalled();
+        expect(tx.refreshToken.create).not.toHaveBeenCalled();
+    });
+
+    it('token trocado há muito tempo voltou: encerra a sessão inteira', async () => {
+        const { service, prisma, tx } = setupRefresh(stored({ usedAt: new Date(NOW.getTime() - 5 * 60_000) }));
+
+        await expect(service.refresh('u1', 'token-antigo')).rejects.toThrow(
+            'Sessão encerrada por segurança. Entre novamente.',
+        );
+        expect(prisma.refreshToken.deleteMany).toHaveBeenCalledWith({ where: { familyId: 'familia-1' } });
+        expect(tx.refreshToken.create).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['não existe (logout ou sessão encerrada)', null],
+        ['é de outro usuário', stored({ userId: 'u2' })],
+        ['venceu', stored({ expiresAt: new Date(NOW.getTime() - 1) })],
+    ])('recusa token que %s', async (_case, token) => {
+        const { service, tx } = setupRefresh(token as never);
+
+        await expect(service.refresh('u1', 'token-antigo')).rejects.toThrow('Refresh token inválido ou expirado');
+        expect(tx.refreshToken.updateMany).not.toHaveBeenCalled();
+    });
+});
+
+describe('sessão nova', () => {
+    it('cada login abre uma família própria de tokens', async () => {
+        const { service, prisma } = setup();
+        prisma.user.findFirst.mockResolvedValue({ ...passwordUser, googleId: GOOGLE_ID });
+
+        await service.googleLogin('credencial');
+        await service.googleLogin('credencial');
+
+        const [first, second] = prisma.refreshToken.create.mock.calls.map((call) => call[0].data.familyId);
+        expect(typeof first).toBe('string');
+        expect(first).not.toBe(second);
+    });
+});

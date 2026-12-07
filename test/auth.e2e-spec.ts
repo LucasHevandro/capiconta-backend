@@ -221,6 +221,34 @@ describe('POST /auth/refresh', () => {
 
         await post('/auth/refresh').set('Authorization', bearer(body.accessToken)).expect(401);
     });
+
+    it('duas renovações ao mesmo tempo com o mesmo token: só uma ganha sessão', async () => {
+        const { body } = await registerUser();
+
+        const results = await Promise.all([
+            post('/auth/refresh').set('Authorization', bearer(body.refreshToken)),
+            post('/auth/refresh').set('Authorization', bearer(body.refreshToken)),
+        ]);
+
+        expect(results.map((r) => r.status).sort()).toEqual([200, 401]);
+    });
+
+    it('token antigo reusado depois da troca encerra a sessão inteira', async () => {
+        const { body } = await registerUser();
+        const renewed = (
+            await post('/auth/refresh').set('Authorization', bearer(body.refreshToken)).expect(200)
+        ).body as Omit<AuthBody, 'user'>;
+
+        // Simula alguém que guardou o token antigo e só o usa minutos depois
+        await db.query(
+            "UPDATE refresh_tokens SET used_at = (now() at time zone 'utc') - interval '5 minutes' WHERE token_hash = $1",
+            [sha256(body.refreshToken)],
+        );
+
+        await post('/auth/refresh').set('Authorization', bearer(body.refreshToken)).expect(401);
+        // O token novo, da mesma sessão, também deixou de valer
+        await post('/auth/refresh').set('Authorization', bearer(renewed.refreshToken)).expect(401);
+    });
 });
 
 describe('POST /auth/logout', () => {

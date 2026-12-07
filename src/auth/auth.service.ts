@@ -2,6 +2,7 @@ import {
     BadRequestException,
     ConflictException,
     Injectable,
+    Logger,
     UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
@@ -27,9 +28,19 @@ const USER_PUBLIC_SELECT = {
 
 const RESET_TOKEN_TTL_MS = 15 * 60 * 1000;
 
+/**
+ * Tempo em que o refresh token já trocado ainda é recusado sem derrubar a sessão.
+ * Cobre duas abas (ou duas requisições) renovando ao mesmo tempo: a segunda perde a
+ * corrida, mas não é ataque. Depois disso, reusar o token antigo = token vazado.
+ */
+const REUSE_GRACE_MS = 60_000;
+
+const INVALID_REFRESH = 'Refresh token inválido ou expirado';
+
 @Injectable()
 export class AuthService {
     private readonly googleClient: OAuth2Client;
+    private readonly logger = new Logger(AuthService.name);
 
     constructor(
         private prisma: PrismaService,
@@ -145,18 +156,68 @@ export class AuthService {
     }
 
     // ─── Refresh ────────────────────────────────────────────────────────────
-    async refresh(userId: string, oldRefreshToken: string) {
+    /**
+     * Troca o refresh token por um par novo, uma única vez.
+     * - A troca é atômica: entre duas requisições com o mesmo token, só uma ganha.
+     * - O token trocado fica marcado. Se ele voltar depois do intervalo de tolerância,
+     *   alguém guardou uma cópia: a sessão inteira (família) é encerrada.
+     */
+    async refresh(userId: string, refreshToken: string) {
+        const now = new Date();
+        const stored = await this.prisma.refreshToken.findUnique({
+            where: { tokenHash: this.hash(refreshToken) },
+        });
+        if (!stored || stored.userId !== userId || stored.expiresAt <= now) {
+            throw new UnauthorizedException(INVALID_REFRESH);
+        }
+        if (stored.usedAt) {
+            return this.rejectReuse(stored, now);
+        }
+
         const user = await this.prisma.user.findUnique({
             where: { id: userId },
             select: { id: true, email: true },
         });
-        if (!user) throw new UnauthorizedException();
+        if (!user) throw new UnauthorizedException(INVALID_REFRESH);
 
-        await this.prisma.refreshToken.deleteMany({
-            where: { tokenHash: this.hash(oldRefreshToken) },
+        const tokens = this.signTokens(user.id, user.email);
+
+        await this.prisma.$transaction(async (tx) => {
+            // Só marca se ninguém marcou antes: a outra requisição recebe count 0
+            const claimed = await tx.refreshToken.updateMany({
+                where: { id: stored.id, usedAt: null },
+                data: { usedAt: now },
+            });
+            if (claimed.count === 0) throw new UnauthorizedException(INVALID_REFRESH);
+
+            await tx.refreshToken.create({
+                data: {
+                    tokenHash: this.hash(tokens.refreshToken),
+                    userId: user.id,
+                    familyId: stored.familyId,
+                    expiresAt: tokens.refreshExpiresAt,
+                },
+            });
+
+            // Faxina: tokens vencidos do usuário não servem nem para detectar reuso
+            await tx.refreshToken.deleteMany({ where: { userId: user.id, expiresAt: { lt: now } } });
         });
 
-        return this.generateTokens(user.id, user.email);
+        return { accessToken: tokens.accessToken, refreshToken: tokens.refreshToken };
+    }
+
+    private async rejectReuse(stored: { familyId: string; userId: string; usedAt: Date | null }, now: Date): Promise<never> {
+        const usedAgo = now.getTime() - (stored.usedAt?.getTime() ?? 0);
+        if (usedAgo < REUSE_GRACE_MS) {
+            // Corrida entre abas: a sessão continua com o token novo
+            throw new UnauthorizedException(INVALID_REFRESH);
+        }
+
+        await this.prisma.refreshToken.deleteMany({ where: { familyId: stored.familyId } });
+        this.logger.warn(
+            `Refresh token reutilizado ${Math.round(usedAgo / 1000)}s depois da troca: sessão encerrada (usuário ${stored.userId}).`,
+        );
+        throw new UnauthorizedException('Sessão encerrada por segurança. Entre novamente.');
     }
 
     // ─── Logout ─────────────────────────────────────────────────────────────
@@ -284,7 +345,23 @@ export class AuthService {
         }
     }
 
+    /** Login, cadastro, Google e troca de senha: abre uma sessão nova. */
     private async generateTokens(userId: string, email: string) {
+        const tokens = this.signTokens(userId, email);
+
+        await this.prisma.refreshToken.create({
+            data: {
+                tokenHash: this.hash(tokens.refreshToken),
+                userId,
+                familyId: randomUUID(),
+                expiresAt: tokens.refreshExpiresAt,
+            },
+        });
+
+        return { accessToken: tokens.accessToken, refreshToken: tokens.refreshToken };
+    }
+
+    private signTokens(userId: string, email: string) {
         // jti deixa cada par único: sem ele, dois logins no mesmo segundo geram
         // o mesmo refresh token e o segundo quebra no índice único do hash.
         const payload = { sub: userId, email, jti: randomUUID() };
@@ -305,15 +382,11 @@ export class AuthService {
             expiresIn: this.toSeconds(refreshExpires),
         });
 
-        await this.prisma.refreshToken.create({
-            data: {
-                tokenHash: this.hash(refreshToken),
-                userId,
-                expiresAt: new Date(Date.now() + this.toMs(refreshExpires)),
-            },
-        });
-
-        return { accessToken, refreshToken };
+        return {
+            accessToken,
+            refreshToken,
+            refreshExpiresAt: new Date(Date.now() + this.toMs(refreshExpires)),
+        };
     }
 
     private normalizeEmail(email: string) {
