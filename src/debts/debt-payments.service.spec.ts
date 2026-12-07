@@ -47,7 +47,7 @@ function setup() {
         findOne: jest.fn().mockResolvedValue({ id: 'acordo' }),
     };
     const accounts = {
-        findOwned: jest.fn().mockResolvedValue({ id: 'conta-1', name: 'Conta principal', archived: false }),
+        findUsable: jest.fn().mockResolvedValue({ id: 'conta-1', name: 'Conta principal', archived: false }),
     };
 
     const service = new DebtPaymentsService(prisma as never, debts as never, accounts as never);
@@ -122,7 +122,7 @@ describe('DebtPaymentsService.renegotiate', () => {
 
     it('conta arquivada na entrada é recusada antes de gravar qualquer coisa', async () => {
         const { service, prisma, accounts } = setup();
-        accounts.findOwned.mockResolvedValue({ id: 'conta-2', name: 'Poupança antiga', archived: true });
+        accounts.findUsable.mockRejectedValue(new BadRequestException('A conta "Poupança antiga" está arquivada.'));
 
         await expect(
             service.renegotiate('u1', 'velha', renegotiation({ amount: 300, accountId: 'conta-2' })),

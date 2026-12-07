@@ -42,7 +42,7 @@ function setup() {
             delete: jest.fn(),
         },
     };
-    const accounts = { findOwned: jest.fn().mockResolvedValue(card) };
+    const accounts = { findUsable: jest.fn().mockResolvedValue(card) };
     const categories = { findOwned: jest.fn().mockResolvedValue({ id: 'cat', name: 'Mercado', kind: 'EXPENSE', archived: false }) };
     const service = new TransactionsService(prisma as never, accounts as never, categories as never);
     return { service, prisma };

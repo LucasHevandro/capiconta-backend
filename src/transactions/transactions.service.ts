@@ -27,6 +27,7 @@ import { CreateTransactionDto } from './dto/create-transaction.dto';
 import { UpdateTransactionDto } from './dto/update-transaction.dto';
 import { ListTransactionsQueryDto } from './dto/list-transactions-query.dto';
 import type { TransactionScope } from './dto/transaction-scope-query.dto';
+import { toCents } from '../common/money';
 
 const ZERO = new Prisma.Decimal(0);
 
@@ -192,7 +193,7 @@ export class TransactionsService {
         }
 
         // Parcelas iguais; os centavos que sobram ficam na primeira
-        const totalCents = Math.round(dto.amount * 100);
+        const totalCents = toCents(dto.amount);
         const baseCents = Math.floor(totalCents / installments);
         if (baseCents < 1) {
             throw new BadRequestException('Valor pequeno demais para esse número de parcelas.');
@@ -202,6 +203,7 @@ export class TransactionsService {
         const cycle = cardCycle(origin);
 
         const operations: Prisma.PrismaPromise<TransactionWithRelations>[] = [];
+
         for (let n = alreadyPaid + 1; n <= installments; n++) {
             const date = shiftDate(dto.date, n - 1);
             operations.push(
@@ -377,10 +379,7 @@ export class TransactionsService {
     private async resolveRefs(userId: string, refs: Refs, previous?: Refs) {
         const isNew = (key: keyof Refs) => !previous || previous[key] !== refs[key];
 
-        const origin = await this.accounts.findOwned(userId, refs.accountId);
-        if (origin.archived && isNew('accountId')) {
-            throw new BadRequestException(`A conta "${origin.name}" está arquivada.`);
-        }
+        const origin = await this.accounts.findUsable(userId, refs.accountId, { previous: previous?.accountId });
 
         if (refs.type === TransactionType.TRANSFER) {
             if (isCard(origin)) {
@@ -396,15 +395,9 @@ export class TransactionsService {
                     'A conta de destino precisa ser diferente da conta de origem.',
                 );
             }
-            const destination = await this.accounts.findOwned(
-                userId,
-                refs.destinationAccountId,
-            );
-            if (destination.archived && isNew('destinationAccountId')) {
-                throw new BadRequestException(
-                    `A conta "${destination.name}" está arquivada.`,
-                );
-            }
+            const destination = await this.accounts.findUsable(userId, refs.destinationAccountId, {
+                previous: previous?.destinationAccountId,
+            });
             return {
                 data: {
                     accountId: refs.accountId,

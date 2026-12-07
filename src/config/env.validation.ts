@@ -28,8 +28,9 @@ export function validateEnv(raw: Record<string, unknown>): Env {
     // Vazio conta como ausente: o .env.example vem com várias chaves "".
     const read = (key: string) => {
         const value = raw[key];
-        if (value === undefined || value === null) return undefined;
-        const text = String(value).trim();
+        if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+        if (typeof value !== 'string') return undefined;
+        const text = value.trim();
         return text === '' ? undefined : text;
     };
     const required = (key: string) => {

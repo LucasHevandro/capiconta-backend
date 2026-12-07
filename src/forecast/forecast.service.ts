@@ -12,10 +12,9 @@ import {
     shiftMonth,
     todayDateOnly,
 } from '../common/month';
+import { formatMoney } from '../common/money';
 import type { ForecastQueryDto } from './dto/forecast-query.dto';
 
-const round = (value: number) => Math.round(value * 100) / 100;
-const money = (value: number) => round(value).toFixed(2);
 
 type VariableBasis = 'LAST_MONTHS' | 'CURRENT_MONTH_PACE' | 'MANUAL' | 'NONE';
 
@@ -69,7 +68,7 @@ export class ForecastService {
         for (const invoice of invoices.filter((i) => i.status === 'OVERDUE')) {
             const [, m, d] = invoice.dueDate.split('-');
             warnings.push(
-                `A fatura do ${invoice.cardName} venceu em ${d}/${m} e ainda falta pagar R$ ${money(invoice.remaining).replace('.', ',')}. Ela entra no mês atual.`,
+                `A fatura do ${invoice.cardName} venceu em ${d}/${m} e ainda falta pagar R$ ${formatMoney(invoice.remaining).replace('.', ',')}. Ela entra no mês atual.`,
             );
         }
 
@@ -116,25 +115,25 @@ export class ForecastService {
 
             return {
                 month,
-                income: money(income),
-                fixedIncome: money(fixedIncome),
-                plannedIncome: money(plan.income),
-                expense: money(expense),
-                fixedExpense: money(fixedExpense),
-                plannedExpense: money(plan.expense),
-                debtPayments: money(debtPayments),
-                cardInvoices: money(cardInvoices),
-                variableExpense: money(variableExpense),
-                net: money(net),
-                endBalance: money(balance),
-                planned: plan.items.map((p) => ({ ...p, amount: money(p.amount) })),
+                income: formatMoney(income),
+                fixedIncome: formatMoney(fixedIncome),
+                plannedIncome: formatMoney(plan.income),
+                expense: formatMoney(expense),
+                fixedExpense: formatMoney(fixedExpense),
+                plannedExpense: formatMoney(plan.expense),
+                debtPayments: formatMoney(debtPayments),
+                cardInvoices: formatMoney(cardInvoices),
+                variableExpense: formatMoney(variableExpense),
+                net: formatMoney(net),
+                endBalance: formatMoney(balance),
+                planned: plan.items.map((p) => ({ ...p, amount: formatMoney(p.amount) })),
                 invoices: monthInvoices.map((i) => ({
                     cardId: i.cardId,
                     cardName: i.cardName,
                     invoiceMonth: i.month,
                     dueDate: i.dueDate,
                     status: i.status,
-                    amount: money(i.remaining),
+                    amount: formatMoney(i.remaining),
                 })),
             };
         });
@@ -146,16 +145,16 @@ export class ForecastService {
         return {
             startMonth: start,
             months: count,
-            startingBalance: money(startingBalance),
+            startingBalance: formatMoney(startingBalance),
             endBalance: items.at(-1)!.endBalance,
             lowest: { month: lowest.month, balance: lowest.endBalance },
             firstNegativeMonth: items.find((i) => Number(i.endBalance) < 0)?.month ?? null,
             assumptions: {
-                variableMonthly: money(variableMonthly),
+                variableMonthly: formatMoney(variableMonthly),
                 variableBasis: basis,
                 variableBasisMonths: variable.basisMonths,
-                variableSpentThisMonth: money(variable.spentThisMonth),
-                debtExtra: money(debtExtra),
+                variableSpentThisMonth: formatMoney(variable.spentThisMonth),
+                debtExtra: formatMoney(debtExtra),
                 strategy: debtExtra > 0 ? strategy : null,
                 debtsFreeMonth: simulation.payoffMonth,
             },

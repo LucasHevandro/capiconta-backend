@@ -6,7 +6,6 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import {
-    AccountType,
     GoalContributionKind,
     GoalStatus,
     Prisma,
@@ -20,13 +19,13 @@ import {
     toDateOnly,
     todayDateOnly,
 } from '../common/month';
+import { formatMoney } from '../common/money';
 import { CreateGoalDto } from './dto/create-goal.dto';
 import { UpdateGoalDto } from './dto/update-goal.dto';
 import { ContributeDto } from './dto/contribute.dto';
+import { AccountsService } from '../accounts/accounts.service';
 
 const EPSILON = 0.005;
-const round = (value: number) => Math.round(value * 100) / 100;
-const money = (value: number) => round(value).toFixed(2);
 
 const GOAL_INCLUDE = {
     account: { select: { id: true, name: true } },
@@ -62,7 +61,10 @@ function signedValue(c: Contribution) {
 
 @Injectable()
 export class GoalsService {
-    constructor(private prisma: PrismaService) { }
+    constructor(
+        private prisma: PrismaService,
+        private accounts: AccountsService,
+    ) { }
 
     // ─── Leitura ────────────────────────────────────────────────────────────
     async findAll(userId: string, includeArchived = false) {
@@ -101,9 +103,9 @@ export class GoalsService {
 
         return {
             basisMonths,
-            monthlyAverage: money(monthlyAverage),
+            monthlyAverage: formatMoney(monthlyAverage),
             months: 6,
-            suggested: money(monthlyAverage * 6),
+            suggested: formatMoney(monthlyAverage * 6),
         };
     }
 
@@ -173,7 +175,7 @@ export class GoalsService {
         if (!isDeposit) {
             const saved = goal.contributions.reduce((s, c) => s + signedValue(c), 0);
             if (dto.amount > saved + EPSILON) {
-                throw new BadRequestException(`Você tem R$ ${money(saved).replace('.', ',')} guardado nesta meta.`);
+                throw new BadRequestException(`Você tem R$ ${formatMoney(saved).replace('.', ',')} guardado nesta meta.`);
             }
         }
 
@@ -245,14 +247,10 @@ export class GoalsService {
     /** Conta de dinheiro do usuário (não cartão); arquivada só se já estava na meta. */
     private async resolveAccount(userId: string, accountId?: string | null, previous?: string | null) {
         if (!accountId) return null;
-        const account = await this.prisma.account.findFirst({ where: { id: accountId, userId } });
-        if (!account) throw new NotFoundException('Conta não encontrada');
-        if (account.type === AccountType.CREDIT_CARD) {
-            throw new BadRequestException('Use uma conta, não um cartão.');
-        }
-        if (account.archived && accountId !== previous) {
-            throw new BadRequestException(`A conta "${account.name}" está arquivada.`);
-        }
+        const account = await this.accounts.findUsable(userId, accountId, {
+            previous,
+            cardMessage: 'Use uma conta, não um cartão.',
+        });
         return account.id;
     }
 
@@ -291,21 +289,21 @@ export class GoalsService {
         return {
             id: goal.id,
             name: goal.name,
-            targetAmount: money(target),
+            targetAmount: formatMoney(target),
             targetDate: goal.targetDate ? formatDateOnly(goal.targetDate) : null,
             color: goal.color,
             status: goal.status,
             completedAt: goal.completedAt,
             notes: goal.notes,
             account: goal.account,
-            saved: money(saved),
-            remaining: money(remaining),
+            saved: formatMoney(saved),
+            remaining: formatMoney(remaining),
             percent: target > 0 ? Math.round((saved / target) * 100) : 0,
             reached,
-            pace: money(pace),
+            pace: formatMoney(pace),
             projectedMonth,
             monthsLeft,
-            monthlyNeeded: monthlyNeeded === null ? null : money(monthlyNeeded),
+            monthlyNeeded: monthlyNeeded === null ? null : formatMoney(monthlyNeeded),
             onTrack,
             lastContributionAt: goal.contributions[0] ? formatDateOnly(goal.contributions[0].date) : null,
             createdAt: goal.createdAt,
@@ -313,7 +311,7 @@ export class GoalsService {
                 contributions: goal.contributions.map((c) => ({
                     id: c.id,
                     kind: c.kind,
-                    amount: money(Math.abs(signedValue(c))),
+                    amount: formatMoney(Math.abs(signedValue(c))),
                     date: formatDateOnly(c.date),
                     note: c.note,
                     transactionId: c.transactionId,

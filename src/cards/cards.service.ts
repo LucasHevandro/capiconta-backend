@@ -11,6 +11,7 @@ import { carriedCreditCents, cardCycle, closingDateFor, dueDateForInvoice, invoi
 import { CreateCardDto } from './dto/create-card.dto';
 import { UpdateCardDto } from './dto/update-card.dto';
 import { PayInvoiceDto } from './dto/pay-invoice.dto';
+import { AccountsService } from '../accounts/accounts.service';
 
 const ZERO = new Prisma.Decimal(0);
 const EPSILON = new Prisma.Decimal('0.005');
@@ -61,7 +62,10 @@ export type InvoiceStatus = 'OPEN' | 'CLOSED' | 'PARTIAL' | 'PAID' | 'OVERDUE';
 
 @Injectable()
 export class CardsService {
-    constructor(private prisma: PrismaService) { }
+    constructor(
+        private prisma: PrismaService,
+        private accounts: AccountsService,
+    ) { }
 
     // ─── Cartões ────────────────────────────────────────────────────────────
     async findAll(userId: string, includeArchived = false) {
@@ -306,14 +310,10 @@ export class CardsService {
     /** Conta que paga a fatura: precisa ser do usuário, não pode ser cartão nem arquivada. */
     private async resolvePaymentAccount(userId: string, accountId?: string | null, previous?: string | null) {
         if (!accountId) return null;
-        const account = await this.prisma.account.findFirst({ where: { id: accountId, userId } });
-        if (!account) throw new NotFoundException('Conta não encontrada');
-        if (account.type === AccountType.CREDIT_CARD) {
-            throw new BadRequestException('A fatura precisa ser paga por uma conta, não por outro cartão.');
-        }
-        if (account.archived && accountId !== previous) {
-            throw new BadRequestException(`A conta "${account.name}" está arquivada.`);
-        }
+        const account = await this.accounts.findUsable(userId, accountId, {
+            previous,
+            cardMessage: 'A fatura precisa ser paga por uma conta, não por outro cartão.',
+        });
         return account.id;
     }
 

@@ -230,7 +230,7 @@ describe('POST /auth/refresh', () => {
             post('/auth/refresh').set('Authorization', bearer(body.refreshToken)),
         ]);
 
-        expect(results.map((r) => r.status).sort()).toEqual([200, 401]);
+        expect(results.map((r) => r.status).sort((a, b) => a - b)).toEqual([200, 401]);
     });
 
     it('token antigo reusado depois da troca encerra a sessão inteira', async () => {

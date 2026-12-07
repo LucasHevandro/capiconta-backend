@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { DebtStatus } from '../generated/prisma/client';
 import { currentMonth, formatDateOnly } from '../common/month';
+import { formatMoney } from '../common/money';
 import { DEBT_INCLUDE, DebtsService } from './debts.service';
 import type { PayoffStrategy } from './dto/payoff-plan.dto';
 import {
@@ -13,8 +14,6 @@ import {
 
 export type { SimDebt, SimulationResult } from './payoff-simulation';
 
-const round = (value: number) => Math.round(value * 100) / 100;
-const money = (value: number) => round(value).toFixed(2);
 
 @Injectable()
 export class PayoffPlanService {
@@ -81,17 +80,17 @@ export class PayoffPlanService {
         return {
             startMonth: currentMonth(),
             strategy,
-            extraMonthly: money(extra),
-            totalBalance: money(debts.reduce((s, d) => s + d.balance, 0)),
+            extraMonthly: formatMoney(extra),
+            totalBalance: formatMoney(debts.reduce((s, d) => s + d.balance, 0)),
             plan: this.toResponse(chosen, true),
             alternative: this.toResponse(other, false),
             minimumOnly: {
                 ...this.toResponse(minimum, false),
-                balanceWhenPlanEnds: minimumAtPlanEnd === null ? null : money(minimumAtPlanEnd),
+                balanceWhenPlanEnds: minimumAtPlanEnd === null ? null : formatMoney(minimumAtPlanEnd),
             },
             interestSavedVsMinimum:
                 minimum.payoffMonth && chosen.payoffMonth
-                    ? money(minimum.totalInterest - chosen.totalInterest)
+                    ? formatMoney(minimum.totalInterest - chosen.totalInterest)
                     : null,
         };
     }
@@ -111,19 +110,19 @@ export class PayoffPlanService {
             mode: result.mode,
             payoffMonth: result.payoffMonth,
             monthsToPayoff: result.monthsToPayoff,
-            totalInterest: money(result.totalInterest),
-            totalPaid: money(result.totalPaid),
+            totalInterest: formatMoney(result.totalInterest),
+            totalPaid: formatMoney(result.totalPaid),
         };
         if (!withDetails) return base;
 
         return {
             ...base,
-            timeline: result.timeline.map((t) => ({ month: t.month, balance: money(t.balance) })),
+            timeline: result.timeline.map((t) => ({ month: t.month, balance: formatMoney(t.balance) })),
             debts: result.debts
                 .map((d) => ({
                     ...d,
-                    interestPaid: money(d.interestPaid),
-                    totalPaid: money(d.totalPaid),
+                    interestPaid: formatMoney(d.interestPaid),
+                    totalPaid: formatMoney(d.totalPaid),
                 }))
                 // Ordem em que as dívidas terminam
                 .sort((a, b) => (a.payoffMonth ?? '9999').localeCompare(b.payoffMonth ?? '9999')),

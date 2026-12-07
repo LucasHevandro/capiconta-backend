@@ -16,11 +16,10 @@ import {
     shiftMonth,
     todayDateOnly,
 } from '../common/month';
+import { formatMoney } from '../common/money';
 import { SetBudgetDto } from './dto/set-budget.dto';
 
 const EPSILON = 0.005;
-const round = (value: number) => Math.round(value * 100) / 100;
-const money = (value: number) => round(value).toFixed(2);
 
 export type BudgetStatus = 'OK' | 'WARNING' | 'OVER';
 
@@ -74,7 +73,7 @@ export class BudgetsService {
 
             if (resolved.amount === null) {
                 if (act.spent > EPSILON || act.committed > EPSILON) {
-                    unbudgeted.push({ category, spent: money(act.spent), committed: money(act.committed) });
+                    unbudgeted.push({ category, spent: formatMoney(act.spent), committed: formatMoney(act.committed) });
                 }
                 continue;
             }
@@ -95,13 +94,13 @@ export class BudgetsService {
             daysInMonth,
             daysLeft,
             totals: {
-                budgeted: money(budgeted),
-                spent: money(spent),
-                committed: money(committed),
-                remaining: money(remaining),
+                budgeted: formatMoney(budgeted),
+                spent: formatMoney(spent),
+                committed: formatMoney(committed),
+                remaining: formatMoney(remaining),
                 /** Quanto dá para gastar por dia até o fim do mês (mês atual ou futuro) */
-                dailyAllowance: daysLeft > 0 ? money(Math.max(0, remaining) / daysLeft) : null,
-                spentOutsideBudget: money(unbudgeted.reduce((s, u) => s + Number(u.spent), 0)),
+                dailyAllowance: daysLeft > 0 ? formatMoney(Math.max(0, remaining) / daysLeft) : null,
+                spentOutsideBudget: formatMoney(unbudgeted.reduce((s, u) => s + Number(u.spent), 0)),
             },
             items,
             unbudgeted,
@@ -143,8 +142,8 @@ export class BudgetsService {
             basisMonths: monthsWithData.size,
             items: [...byCategory.entries()].map(([categoryId, v]) => ({
                 categoryId,
-                average: money(v.total / divisor),
-                lastMonth: money(v.last),
+                average: formatMoney(v.total / divisor),
+                lastMonth: formatMoney(v.last),
             })),
         };
     }
@@ -230,18 +229,18 @@ export class BudgetsService {
         if (time.isCurrent) {
             const variable = act.spent - act.spentFixed;
             const pace = (variable / Math.max(time.day, 1)) * time.daysInMonth;
-            projected = money(act.spentFixed + act.committed + Math.max(variable, pace));
+            projected = formatMoney(act.spentFixed + act.committed + Math.max(variable, pace));
         }
 
         return {
             category,
-            amount: money(amount),
+            amount: formatMoney(amount),
             source: resolved.source,
-            defaultAmount: resolved.defaultAmount === null ? null : money(resolved.defaultAmount),
+            defaultAmount: resolved.defaultAmount === null ? null : formatMoney(resolved.defaultAmount),
             defaultSince: resolved.defaultSince,
-            spent: money(act.spent),
-            committed: money(act.committed),
-            remaining: money(amount - used),
+            spent: formatMoney(act.spent),
+            committed: formatMoney(act.committed),
+            remaining: formatMoney(amount - used),
             percent,
             status,
             projected,

@@ -12,9 +12,8 @@ import {
     toDateOnly,
     todayDateOnly,
 } from '../common/month';
+import { formatMoney } from '../common/money';
 
-const round = (value: number) => Math.round(value * 100) / 100;
-const money = (value: number) => round(value).toFixed(2);
 
 export type UpcomingKind = 'RECURRENCE' | 'INVOICE' | 'DEBT' | 'PLANNED';
 
@@ -59,14 +58,14 @@ export class OverviewService {
 
         const items = upcoming
             .sort((a, b) => a.date.localeCompare(b.date) || b.amount - a.amount)
-            .map((u) => ({ ...u, amount: money(u.amount), overdue: u.date < today }));
+            .map((u) => ({ ...u, amount: formatMoney(u.amount), overdue: u.date < today }));
 
         return {
             today,
             horizonDays: days,
             upcoming: {
-                totalExpense: money(upcoming.filter((u) => u.type === 'EXPENSE').reduce((s, u) => s + u.amount, 0)),
-                totalIncome: money(upcoming.filter((u) => u.type === 'INCOME').reduce((s, u) => s + u.amount, 0)),
+                totalExpense: formatMoney(upcoming.filter((u) => u.type === 'EXPENSE').reduce((s, u) => s + u.amount, 0)),
+                totalIncome: formatMoney(upcoming.filter((u) => u.type === 'INCOME').reduce((s, u) => s + u.amount, 0)),
                 overdueCount: items.filter((i) => i.overdue).length,
                 items,
             },
@@ -185,10 +184,10 @@ export class OverviewService {
         ].map((r) => ({
             category: r.category,
             others: 'others' in r,
-            amount: money(r.amount),
+            amount: formatMoney(r.amount),
             percent: total > 0 ? Math.round((r.amount / total) * 100) : 0,
         }));
 
-        return { month, total: money(total), items };
+        return { month, total: formatMoney(total), items };
     }
 }

@@ -84,10 +84,9 @@ export class DebtPaymentsService {
         if (!accountId) {
             throw new BadRequestException('Escolha a conta usada no pagamento.');
         }
-        const account = await this.accounts.findOwned(userId, accountId);
-        if (account.archived) {
-            throw new BadRequestException(`A conta "${account.name}" está arquivada.`);
-        }
+
+        const account = await this.accounts.findUsable(userId, accountId);
+
         if (!debt.categoryId) {
             throw new BadRequestException(
                 'Defina a categoria dos pagamentos desta dívida (ex.: Dívidas) antes de pagar.',
@@ -239,10 +238,9 @@ export class DebtPaymentsService {
 
             const accountId = downPayment.accountId ?? data.accountId;
             if (!accountId) throw new BadRequestException('Escolha a conta usada na entrada.');
-            const account = await this.accounts.findOwned(userId, accountId);
-            if (account.archived) {
-                throw new BadRequestException(`A conta "${account.name}" está arquivada.`);
-            }
+
+            const account = await this.accounts.findUsable(userId, accountId);
+
             if (!data.categoryId) {
                 throw new BadRequestException(
                     'Defina a categoria dos pagamentos do acordo (ex.: Dívidas) para registrar a entrada.',

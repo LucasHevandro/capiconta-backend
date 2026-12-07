@@ -378,6 +378,7 @@ model DebtPayment {
   id            String          @id @default(uuid())
   debtId        String          @map("debt_id")
   transactionId String?         @unique @map("transaction_id") // o lançamento de saída que pagou (null no ajuste)
+  kind          DebtPaymentKind @default(REGULAR)
   amount        Decimal         @db.Decimal(14, 2)
   interest      Decimal         @db.Decimal(14, 2)              // parte que foi juros
   principal     Decimal         @db.Decimal(14, 2)              // parte que abateu o saldo (pode ser negativa)
