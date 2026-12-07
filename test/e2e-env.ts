@@ -44,10 +44,12 @@ export function loadE2eEnv(): E2eEnv {
             ...vars,
             DATABASE_URL: databaseUrl,
             PORT: port,
-            JWT_SECRET: vars.JWT_SECRET || 'e2e-access-secret',
-            JWT_REFRESH_SECRET: vars.JWT_REFRESH_SECRET || 'e2e-refresh-secret',
+            // 32+ caracteres e diferentes entre si: a API valida o .env ao subir
+            JWT_SECRET: vars.JWT_SECRET || 'e2e-access-secret-apenas-para-testes-0001',
+            JWT_REFRESH_SECRET: vars.JWT_REFRESH_SECRET || 'e2e-refresh-secret-apenas-para-testes-0002',
             JWT_EXPIRES_IN: vars.JWT_EXPIRES_IN || '15m',
             JWT_REFRESH_EXPIRES_IN: vars.JWT_REFRESH_EXPIRES_IN || '7d',
+            NODE_ENV: 'test',
             FRONTEND_URL: 'http://localhost:3000',
             // Vazio de propósito: nenhum e-mail de verdade sai durante os testes
             RESEND_API_KEY: '',

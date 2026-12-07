@@ -1,0 +1,122 @@
+import { DURATION_REGEX, parseDuration } from './duration';
+
+const MIN_SECRET_LENGTH = 32;
+const NODE_ENVS = ['development', 'production', 'test'] as const;
+
+export interface Env {
+    NODE_ENV: (typeof NODE_ENVS)[number];
+    PORT: number;
+    DATABASE_URL: string;
+    FRONTEND_URL: string;
+    JWT_SECRET: string;
+    JWT_REFRESH_SECRET: string;
+    JWT_EXPIRES_IN: string;
+    JWT_REFRESH_EXPIRES_IN: string;
+    GOOGLE_CLIENT_ID?: string;
+    RESEND_API_KEY?: string;
+    EMAIL_FROM: string;
+}
+
+/**
+ * Validação das variáveis de ambiente na subida (ConfigModule.forRoot({ validate })).
+ * Junta todos os problemas numa mensagem só e impede a API de iniciar com configuração
+ * errada, em vez de falhar no primeiro login.
+ */
+export function validateEnv(raw: Record<string, unknown>): Env {
+    const errors: string[] = [];
+
+    // Vazio conta como ausente: o .env.example vem com várias chaves "".
+    const read = (key: string) => {
+        const value = raw[key];
+        if (value === undefined || value === null) return undefined;
+        const text = String(value).trim();
+        return text === '' ? undefined : text;
+    };
+    const required = (key: string) => {
+        const value = read(key);
+        if (!value) errors.push(`${key} é obrigatória.`);
+        return value ?? '';
+    };
+
+    const nodeEnv = read('NODE_ENV') ?? 'development';
+    if (!NODE_ENVS.includes(nodeEnv as Env['NODE_ENV'])) {
+        errors.push(`NODE_ENV deve ser ${NODE_ENVS.join(', ')} (atual: "${nodeEnv}").`);
+    }
+
+    const portText = read('PORT') ?? '3333';
+    const port = Number(portText);
+    if (!Number.isInteger(port) || port < 1 || port > 65_535) {
+        errors.push(`PORT deve ser um número entre 1 e 65535 (atual: "${portText}").`);
+    }
+
+    const databaseUrl = required('DATABASE_URL');
+    if (databaseUrl && !/^postgres(ql)?:\/\//.test(databaseUrl)) {
+        errors.push('DATABASE_URL deve começar com postgresql://.');
+    }
+
+    const frontendUrl = required('FRONTEND_URL');
+    if (frontendUrl && !isHttpUrl(frontendUrl)) {
+        errors.push(`FRONTEND_URL deve ser um endereço http(s) (atual: "${frontendUrl}").`);
+    }
+
+    const jwtSecret = required('JWT_SECRET');
+    const refreshSecret = required('JWT_REFRESH_SECRET');
+    for (const [key, value] of [
+        ['JWT_SECRET', jwtSecret],
+        ['JWT_REFRESH_SECRET', refreshSecret],
+    ] as const) {
+        if (value && value.length < MIN_SECRET_LENGTH) {
+            errors.push(`${key} precisa ter pelo menos ${MIN_SECRET_LENGTH} caracteres (tem ${value.length}).`);
+        }
+    }
+    if (jwtSecret && jwtSecret === refreshSecret) {
+        // Iguais, um refresh token passaria como access token (e vice-versa)
+        errors.push('JWT_SECRET e JWT_REFRESH_SECRET precisam ser diferentes.');
+    }
+
+    const accessExpires = read('JWT_EXPIRES_IN') ?? '15m';
+    const refreshExpires = read('JWT_REFRESH_EXPIRES_IN') ?? '7d';
+    const accessOk = checkDuration('JWT_EXPIRES_IN', accessExpires, errors);
+    const refreshOk = checkDuration('JWT_REFRESH_EXPIRES_IN', refreshExpires, errors);
+    if (accessOk && refreshOk && parseDuration(accessExpires) >= parseDuration(refreshExpires)) {
+        errors.push(
+            `JWT_EXPIRES_IN (${accessExpires}) precisa ser menor que JWT_REFRESH_EXPIRES_IN (${refreshExpires}).`,
+        );
+    }
+
+    if (errors.length > 0) {
+        throw new Error(
+            `Configuração inválida no .env:\n${errors.map((e) => `  - ${e}`).join('\n')}\n` +
+            'Veja o .env.example.',
+        );
+    }
+
+    return {
+        NODE_ENV: nodeEnv as Env['NODE_ENV'],
+        PORT: port,
+        DATABASE_URL: databaseUrl,
+        FRONTEND_URL: frontendUrl.replace(/\/+$/, ''),
+        JWT_SECRET: jwtSecret,
+        JWT_REFRESH_SECRET: refreshSecret,
+        JWT_EXPIRES_IN: accessExpires,
+        JWT_REFRESH_EXPIRES_IN: refreshExpires,
+        GOOGLE_CLIENT_ID: read('GOOGLE_CLIENT_ID'),
+        RESEND_API_KEY: read('RESEND_API_KEY'),
+        EMAIL_FROM: read('EMAIL_FROM') ?? 'Capiconta <onboarding@resend.dev>',
+    };
+}
+
+function checkDuration(key: string, value: string, errors: string[]) {
+    if (DURATION_REGEX.test(value) && Number(value.slice(0, -1)) > 0) return true;
+    errors.push(`${key} deve ser número + s, m, h ou d, como 15m ou 7d (atual: "${value}").`);
+    return false;
+}
+
+function isHttpUrl(value: string) {
+    try {
+        const url = new URL(value);
+        return url.protocol === 'http:' || url.protocol === 'https:';
+    } catch {
+        return false;
+    }
+}

@@ -16,6 +16,7 @@ import { AccountType } from '../generated/prisma/client';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { DEFAULT_CATEGORIES } from './default-categories';
+import { parseDuration } from '../config/duration';
 
 const USER_PUBLIC_SELECT = {
     id: true,
@@ -374,18 +375,18 @@ export class AuthService {
 
         const accessToken = this.jwt.sign(payload, {
             secret: this.config.getOrThrow<string>('JWT_SECRET'),
-            expiresIn: this.toSeconds(accessExpires),
+            expiresIn: Math.floor(parseDuration(accessExpires) / 1000),
         });
 
         const refreshToken = this.jwt.sign(payload, {
             secret: this.config.getOrThrow<string>('JWT_REFRESH_SECRET'),
-            expiresIn: this.toSeconds(refreshExpires),
+            expiresIn: Math.floor(parseDuration(refreshExpires) / 1000),
         });
 
         return {
             accessToken,
             refreshToken,
-            refreshExpiresAt: new Date(Date.now() + this.toMs(refreshExpires)),
+            refreshExpiresAt: new Date(Date.now() + parseDuration(refreshExpires)),
         };
     }
 

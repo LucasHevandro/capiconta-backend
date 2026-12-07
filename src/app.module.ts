@@ -17,10 +17,11 @@ import { GoalsModule } from './goals/goals.module';
 import { OverviewModule } from './overview/overview.module';
 import { HealthModule } from './health/health.module';
 import { PrismaExceptionFilter } from './common/filters/prisma-exception.filter';
+import { validateEnv } from './config/env.validation';
 
 @Module({
   imports: [
-    ConfigModule.forRoot({ isGlobal: true, envFilePath: '.env' }),
+    ConfigModule.forRoot({ isGlobal: true, envFilePath: '.env', validate: validateEnv }),
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: 120 }]),
     PrismaModule,
     EmailModule,
