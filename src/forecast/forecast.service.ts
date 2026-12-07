@@ -46,7 +46,7 @@ export class ForecastService {
         const [accounts, variable, recurrenceMonths, planned, simDebts, invoices, warnings] = await Promise.all([
             this.accounts.findAll(userId),
             this.variableSpending(userId, start),
-            Promise.all(months.map((m) => this.recurrences.findAll(userId, m))),
+            this.recurrences.findForMonths(userId, months),
             this.plannedByMonth(userId, start, end),
             this.payoff.loadDebts(userId),
             this.cards.outstandingInvoices(userId),
@@ -62,7 +62,9 @@ export class ForecastService {
         for (const invoice of invoices) {
             const month = invoice.month < start ? start : invoice.month;
             if (month >= end) continue;
-            invoicesByMonth.set(month, [...(invoicesByMonth.get(month) ?? []), invoice]);
+            const list = invoicesByMonth.get(month) ?? [];
+            list.push(invoice);
+            invoicesByMonth.set(month, list);
         }
         for (const invoice of invoices.filter((i) => i.status === 'OVERDUE')) {
             const [, m, d] = invoice.dueDate.split('-');
@@ -84,10 +86,9 @@ export class ForecastService {
 
         let balance = startingBalance;
         const items = months.map((month, index) => {
-            const recurrence = recurrenceMonths[index];
             let fixedIncome = 0;
             let fixedExpense = 0;
-            for (const r of recurrence.items) {
+            for (const r of recurrenceMonths.get(month) ?? []) {
                 // Já pago/recebido não entra: já está no saldo (ou, no cartão, na fatura)
                 if (!r.occurrence.applies || r.occurrence.transaction) continue;
                 const value = Number(r.expectedAmount);

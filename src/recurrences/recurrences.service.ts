@@ -69,6 +69,17 @@ export class RecurrencesService {
         return { month, summary: this.summarize(items), items };
     }
 
+    async findForMonths(userId: string, months: string[]) {
+        const recurrences = await this.prisma.recurrence.findMany({
+            where: { userId },
+            include: RECURRENCE_INCLUDE,
+            orderBy: [{ active: 'desc' }, { dayOfMonth: 'asc' }, { description: 'asc' }],
+        });
+
+        const data = await this.loadOccurrenceData(userId, recurrences, months);
+        return new Map(months.map((month) => [month, this.mapItems(recurrences, month, data)]));
+    }
+
     async findOne(userId: string, id: string, monthParam?: string) {
         const recurrence = await this.findOwned(userId, id);
         const [item] = await this.buildItems(
@@ -283,10 +294,15 @@ export class RecurrencesService {
             orderBy: { referenceMonth: 'desc' },
         });
 
-        for (const id of variableIds) {
-            const last = history.filter((h) => h.recurrenceId === id).slice(0, 3);
-            if (last.length === 0) continue;
-            const sum = last.reduce((total, h) => total.plus(h.amount), ZERO);
+        // Já vem do mais recente para o mais antigo: guarda os 3 primeiros de cada conta
+        const lastThree = new Map<string, Prisma.Decimal[]>();
+        for (const h of history) {
+            const list = lastThree.get(h.recurrenceId!) ?? [];
+            if (list.length < 3) list.push(h.amount);
+            lastThree.set(h.recurrenceId!, list);
+        }
+        for (const [id, last] of lastThree) {
+            const sum = last.reduce((total, amount) => total.plus(amount), ZERO);
             result.set(id, sum.dividedBy(last.length).toDecimalPlaces(2));
         }
 
@@ -294,22 +310,41 @@ export class RecurrencesService {
     }
 
     private async buildItems(userId: string, recurrences: RecurrenceWithRelations[], month: string) {
+        const data = await this.loadOccurrenceData(userId, recurrences, [month]);
+        return this.mapItems(recurrences, month, data);
+    }
+
+    /** Lançamentos das contas fixas nos meses pedidos e o valor esperado das variáveis. */
+    private async loadOccurrenceData(userId: string, recurrences: RecurrenceWithRelations[], months: string[]) {
         const ids = recurrences.map((r) => r.id);
 
-        const [monthTransactions, expected] = await Promise.all([
-            ids.length
+        const [transactions, expected] = await Promise.all([
+            ids.length && months.length
                 ? this.prisma.transaction.findMany({
-                    where: { userId, recurrenceId: { in: ids }, referenceMonth: month },
-                    select: { id: true, amount: true, date: true, paid: true, recurrenceId: true },
+                    where: { userId, recurrenceId: { in: ids }, referenceMonth: { in: months } },
+                    select: { id: true, amount: true, date: true, paid: true, recurrenceId: true, referenceMonth: true },
                 })
-                : Promise.resolve([] as MonthTransaction[]),
+                : Promise.resolve([] as (MonthTransaction & { referenceMonth: string | null })[]),
             this.expectedAmounts(userId, recurrences),
         ]);
 
-        const today = todayDateOnly();
+        // Uma ocorrência por conta fixa e mês (o primeiro lançamento encontrado, como antes)
+        const byOccurrence = new Map<string, MonthTransaction>();
+        for (const t of transactions) {
+            const key = `${t.recurrenceId}|${t.referenceMonth}`;
+            if (!byOccurrence.has(key)) byOccurrence.set(key, t);
+        }
 
+        return { byOccurrence, expected, today: todayDateOnly() };
+    }
+
+    private mapItems(
+        recurrences: RecurrenceWithRelations[],
+        month: string,
+        { byOccurrence, expected, today }: Awaited<ReturnType<RecurrencesService['loadOccurrenceData']>>,
+    ) {
         return recurrences.map((r) => {
-            const transaction = monthTransactions.find((t) => t.recurrenceId === r.id) ?? null;
+            const transaction = byOccurrence.get(`${r.id}|${month}`) ?? null;
             const applies = this.appliesTo(r, month);
             const dueDate = dueDateFor(month, r.dayOfMonth);
             const expectedAmount = expected.get(r.id) ?? r.amount;
@@ -353,7 +388,7 @@ export class RecurrencesService {
         });
     }
 
-    private summarize(items: Awaited<ReturnType<RecurrencesService['buildItems']>>) {
+    private summarize(items: ReturnType<RecurrencesService['mapItems']>) {
         const totals = {
             [TransactionType.INCOME]: { total: ZERO, done: ZERO, pending: ZERO },
             [TransactionType.EXPENSE]: { total: ZERO, done: ZERO, pending: ZERO },

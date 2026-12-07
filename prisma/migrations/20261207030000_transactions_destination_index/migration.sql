@@ -1,0 +1,1 @@
+CREATE INDEX "transactions_destination_account_id_invoice_month_idx" ON "transactions"("destination_account_id", "invoice_month");

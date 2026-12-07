@@ -29,11 +29,33 @@ const MOVEMENT_INCLUDE = {
 type MovementRow = Prisma.TransactionGetPayload<{ include: typeof MOVEMENT_INCLUDE }>;
 
 /** CHARGE = compra, CREDIT = estorno/crédito no cartão, PAYMENT = pagamento de fatura */
+type MovementKind = 'CHARGE' | 'CREDIT' | 'PAYMENT';
+
 interface Movement {
-    kind: 'CHARGE' | 'CREDIT' | 'PAYMENT';
+    kind: MovementKind;
     invoiceMonth: string;
     row: MovementRow;
 }
+
+/** Totais de uma fatura. itemsCount = compras + estornos (pagamentos não contam). */
+interface InvoiceTotals {
+    charges: Prisma.Decimal;
+    credits: Prisma.Decimal;
+    paid: Prisma.Decimal;
+    itemsCount: number;
+}
+
+/**
+ * Totais de cada fatura do cartão, somados no banco. As telas de cartões e a previsão
+ * só precisam dos totais; as compras uma a uma são buscadas só na fatura aberta na tela.
+ */
+interface CardLedger {
+    byMonth: Map<string, InvoiceTotals>;
+    /** Por fatura: compras − estornos − pagamentos, em centavos (positivo = falta pagar) */
+    net: Map<string, number>;
+}
+
+const emptyTotals = (): InvoiceTotals => ({ charges: ZERO, credits: ZERO, paid: ZERO, itemsCount: 0 });
 
 export type InvoiceStatus = 'OPEN' | 'CLOSED' | 'PARTIAL' | 'PAID' | 'OVERDUE';
 
@@ -52,15 +74,15 @@ export class CardsService {
             include: CARD_INCLUDE,
             orderBy: [{ archived: 'asc' }, { createdAt: 'asc' }],
         });
-        const movements = await this.loadMovements(userId, cards);
+        const ledgers = await this.loadLedgers(userId, cards);
         const today = todayDateOnly();
-        return cards.map((c) => this.toResponse(c, movements.get(c.id) ?? [], today));
+        return cards.map((c) => this.toResponse(c, ledgers.get(c.id)!, today));
     }
 
     async findOne(userId: string, id: string) {
         const card = await this.findCard(userId, id);
-        const movements = await this.loadMovements(userId, [card]);
-        return this.toResponse(card, movements.get(id) ?? [], todayDateOnly());
+        const ledgers = await this.loadLedgers(userId, [card]);
+        return this.toResponse(card, ledgers.get(id)!, todayDateOnly());
     }
 
     async create(userId: string, dto: CreateCardDto) {
@@ -79,7 +101,7 @@ export class CardsService {
             },
             include: CARD_INCLUDE,
         });
-        return this.toResponse(card, [], todayDateOnly());
+        return this.toResponse(card, { byMonth: new Map(), net: new Map() }, todayDateOnly());
     }
 
     async update(userId: string, id: string, dto: UpdateCardDto) {
@@ -124,22 +146,25 @@ export class CardsService {
     /** Todas as faturas com movimento, mais a atual, em ordem. */
     async findInvoices(userId: string, id: string) {
         const card = await this.findCard(userId, id);
-        const movements = (await this.loadMovements(userId, [card])).get(id) ?? [];
+        const ledger = (await this.loadLedgers(userId, [card])).get(id)!;
         const today = todayDateOnly();
-        const months = new Set(movements.map((m) => m.invoiceMonth));
+        const months = new Set(ledger.byMonth.keys());
         months.add(invoiceMonthFor(today, cardCycle(card)));
 
         return [...months]
             .sort()
-            .map((month) => this.summary(this.buildInvoice(card, month, movements, today)));
+            .map((month) => this.summary(this.buildInvoice(card, month, ledger, today)));
     }
 
     /** Uma fatura com compras e pagamentos. */
     async findInvoice(userId: string, id: string, month: string) {
         this.assertMonth(month);
         const card = await this.findCard(userId, id);
-        const movements = (await this.loadMovements(userId, [card])).get(id) ?? [];
-        const invoice = this.buildInvoice(card, month, movements, todayDateOnly());
+        const [ledgers, items] = await Promise.all([
+            this.loadLedgers(userId, [card]),
+            this.loadInvoiceItems(userId, card, month),
+        ]);
+        const invoice = { ...this.buildInvoice(card, month, ledgers.get(id)!, todayDateOnly()), items };
 
         return {
             card: { id: card.id, name: card.name, color: card.color },
@@ -177,8 +202,8 @@ export class CardsService {
     async payInvoice(userId: string, id: string, month: string, dto: PayInvoiceDto) {
         this.assertMonth(month);
         const card = await this.findCard(userId, id);
-        const movements = (await this.loadMovements(userId, [card])).get(id) ?? [];
-        const invoice = this.buildInvoice(card, month, movements, todayDateOnly());
+        const ledger = (await this.loadLedgers(userId, [card])).get(id)!;
+        const invoice = this.buildInvoice(card, month, ledger, todayDateOnly());
 
         if (invoice.remaining.lte(EPSILON)) {
             throw new ConflictException('Esta fatura não tem valor a pagar.');
@@ -237,7 +262,7 @@ export class CardsService {
             where: { userId, type: AccountType.CREDIT_CARD },
             include: CARD_INCLUDE,
         });
-        const movements = await this.loadMovements(userId, cards);
+        const ledgers = await this.loadLedgers(userId, cards);
         const today = todayDateOnly();
 
         const result: {
@@ -250,9 +275,9 @@ export class CardsService {
         }[] = [];
 
         for (const card of cards) {
-            const list = movements.get(card.id) ?? [];
-            for (const month of new Set(list.map((m) => m.invoiceMonth))) {
-                const invoice = this.buildInvoice(card, month, list, today);
+            const ledger = ledgers.get(card.id)!;
+            for (const month of ledger.byMonth.keys()) {
+                const invoice = this.buildInvoice(card, month, ledger, today);
                 if (invoice.remaining.lte(EPSILON)) continue;
                 result.push({
                     cardId: card.id,
@@ -299,69 +324,157 @@ export class CardsService {
     }
 
     /**
-     * Movimentos de cada cartão já com a fatura a que pertencem.
-     * Sem invoiceMonth gravado: compra cai pela data; pagamento, no mês em que foi feito.
+     * Totais por fatura de cada cartão, somados no banco (duas consultas agrupadas),
+     * em vez de carregar o histórico inteiro de lançamentos a cada tela.
      */
-    private async loadMovements(userId: string, cards: CardRow[]) {
-        const result = new Map<string, Movement[]>();
+    private async loadLedgers(userId: string, cards: CardRow[]) {
+        const result = new Map<string, CardLedger>(
+            cards.map((c) => [c.id, { byMonth: new Map(), net: new Map() }]),
+        );
         if (cards.length === 0) return result;
 
         const byId = new Map(cards.map((c) => [c.id, c]));
         const ids = [...byId.keys()];
+
+        const [purchases, payments, legacy] = await Promise.all([
+            // Compras e estornos lançados no cartão
+            this.prisma.transaction.groupBy({
+                by: ['accountId', 'invoiceMonth', 'type'],
+                where: { userId, paid: true, accountId: { in: ids }, invoiceMonth: { not: null } },
+                _sum: { amount: true },
+                _count: { _all: true },
+            }),
+            // Pagamentos de fatura: transferências para o cartão
+            this.prisma.transaction.groupBy({
+                by: ['destinationAccountId', 'invoiceMonth'],
+                where: {
+                    userId,
+                    paid: true,
+                    type: TransactionType.TRANSFER,
+                    destinationAccountId: { in: ids },
+                    invoiceMonth: { not: null },
+                },
+                _sum: { amount: true },
+            }),
+            // Sem fatura gravada (não deveria haver depois do R5): calcula como antes
+            this.prisma.transaction.findMany({
+                where: {
+                    userId,
+                    paid: true,
+                    invoiceMonth: null,
+                    OR: [
+                        { accountId: { in: ids } },
+                        { type: TransactionType.TRANSFER, destinationAccountId: { in: ids } },
+                    ],
+                },
+                select: { type: true, amount: true, date: true, accountId: true, destinationAccountId: true },
+            }),
+        ]);
+
+        const add = (cardId: string, month: string, kind: MovementKind, amount: Prisma.Decimal, count: number) => {
+            const ledger = result.get(cardId)!;
+            const totals = ledger.byMonth.get(month) ?? emptyTotals();
+            if (kind === 'CHARGE') totals.charges = totals.charges.plus(amount);
+            else if (kind === 'CREDIT') totals.credits = totals.credits.plus(amount);
+            else totals.paid = totals.paid.plus(amount);
+            if (kind !== 'PAYMENT') totals.itemsCount += count;
+            ledger.byMonth.set(month, totals);
+        };
+
+        for (const row of purchases) {
+            add(row.accountId, row.invoiceMonth!, this.purchaseKind(row.type), row._sum.amount ?? ZERO, row._count._all);
+        }
+        for (const row of payments) {
+            add(row.destinationAccountId!, row.invoiceMonth!, 'PAYMENT', row._sum.amount ?? ZERO, 1);
+        }
+        for (const row of legacy) {
+            for (const movement of this.classify(row, byId)) {
+                add(movement.cardId, movement.invoiceMonth, movement.kind, row.amount, 1);
+            }
+        }
+
+        for (const ledger of result.values()) {
+            for (const [month, totals] of ledger.byMonth) {
+                const cents = totals.charges.minus(totals.credits).minus(totals.paid).times(100).toNumber();
+                ledger.net.set(month, cents);
+            }
+        }
+        return result;
+    }
+
+    /** Compras, estornos e pagamentos de uma fatura, para a tela da fatura. */
+    private async loadInvoiceItems(userId: string, card: CardRow, month: string): Promise<Movement[]> {
         const rows = await this.prisma.transaction.findMany({
             where: {
                 userId,
                 paid: true,
                 OR: [
-                    { accountId: { in: ids } },
-                    { type: TransactionType.TRANSFER, destinationAccountId: { in: ids } },
+                    { accountId: card.id, invoiceMonth: month },
+                    { type: TransactionType.TRANSFER, destinationAccountId: card.id, invoiceMonth: month },
+                    // sem fatura gravada: filtrado abaixo pela fatura calculada
+                    { accountId: card.id, invoiceMonth: null },
+                    { type: TransactionType.TRANSFER, destinationAccountId: card.id, invoiceMonth: null },
                 ],
             },
             include: MOVEMENT_INCLUDE,
             orderBy: [{ date: 'asc' }, { createdAt: 'asc' }],
         });
 
-        const push = (cardId: string, movement: Movement) => {
-            result.set(cardId, [...(result.get(cardId) ?? []), movement]);
-        };
-
+        const byId = new Map([[card.id, card]]);
+        const items: Movement[] = [];
         for (const row of rows) {
-            const date = formatDateOnly(row.date);
-            const destination = row.destinationAccountId ? byId.get(row.destinationAccountId) : undefined;
-            if (row.type === TransactionType.TRANSFER && destination) {
-                push(destination.id, {
-                    kind: 'PAYMENT',
-                    invoiceMonth: row.invoiceMonth ?? date.slice(0, 7),
-                    row,
-                });
+            for (const movement of this.classify(row, byId)) {
+                if (movement.cardId === card.id && movement.invoiceMonth === month) {
+                    items.push({ kind: movement.kind, invoiceMonth: month, row });
+                }
             }
-            const origin = byId.get(row.accountId);
-            if (origin) {
-                push(origin.id, {
-                    kind: row.type === TransactionType.INCOME ? 'CREDIT' : 'CHARGE',
-                    invoiceMonth: row.invoiceMonth ?? invoiceMonthFor(date, cardCycle(origin)),
-                    row,
-                });
-            }
+        }
+        return items;
+    }
+
+    /**
+     * Em que cartão e fatura um lançamento entra. Transferência para o cartão é pagamento;
+     * o que sai do cartão é compra (ou estorno, se for entrada).
+     * Sem invoiceMonth gravado: compra cai pela data; pagamento, no mês em que foi feito.
+     */
+    private classify(
+        row: {
+            type: TransactionType;
+            date: Date;
+            accountId: string;
+            destinationAccountId: string | null;
+            invoiceMonth?: string | null;
+        },
+        cards: Map<string, CardRow>,
+    ) {
+        const date = formatDateOnly(row.date);
+        const result: { cardId: string; kind: MovementKind; invoiceMonth: string }[] = [];
+
+        const destination = row.destinationAccountId ? cards.get(row.destinationAccountId) : undefined;
+        if (row.type === TransactionType.TRANSFER && destination) {
+            result.push({ cardId: destination.id, kind: 'PAYMENT', invoiceMonth: row.invoiceMonth ?? date.slice(0, 7) });
+        }
+        const origin = cards.get(row.accountId);
+        if (origin) {
+            result.push({
+                cardId: origin.id,
+                kind: this.purchaseKind(row.type),
+                invoiceMonth: row.invoiceMonth ?? invoiceMonthFor(date, cardCycle(origin)),
+            });
         }
         return result;
     }
 
-    private buildInvoice(card: CardRow, month: string, movements: Movement[], today: string) {
-        const cycle = cardCycle(card);
-        const items = movements.filter((m) => m.invoiceMonth === month);
+    private purchaseKind(type: TransactionType): MovementKind {
+        return type === TransactionType.INCOME ? 'CREDIT' : 'CHARGE';
+    }
 
-        let charges = ZERO;
-        let credits = ZERO;
-        let paid = ZERO;
-        for (const m of items) {
-            if (m.kind === 'CHARGE') charges = charges.plus(m.row.amount);
-            else if (m.kind === 'CREDIT') credits = credits.plus(m.row.amount);
-            else paid = paid.plus(m.row.amount);
-        }
+    private buildInvoice(card: CardRow, month: string, ledger: CardLedger, today: string) {
+        const cycle = cardCycle(card);
+        const { charges, credits, paid, itemsCount } = ledger.byMonth.get(month) ?? emptyTotals();
 
         // Sobra das faturas anteriores (pagamento a mais, estorno) abate esta
-        const previousCredit = new Prisma.Decimal(carriedCreditCents(this.netByMonth(movements), month)).dividedBy(100);
+        const previousCredit = new Prisma.Decimal(carriedCreditCents(ledger.net, month)).dividedBy(100);
 
         const total = charges.minus(credits);
         const rawRemaining = total.minus(paid).minus(previousCredit);
@@ -376,18 +489,7 @@ export class CardsService {
         else if (paid.gt(0)) status = 'PARTIAL';
         else status = 'CLOSED';
 
-        return { month, closingDate, dueDate, status, total, paid, previousCredit, remaining, items };
-    }
-
-    /** Por fatura: compras − estornos − pagamentos, em centavos (positivo = falta pagar). */
-    private netByMonth(movements: Movement[]) {
-        const net = new Map<string, number>();
-        for (const m of movements) {
-            const cents = m.row.amount.times(100).toNumber();
-            const signed = m.kind === 'CHARGE' ? cents : -cents;
-            net.set(m.invoiceMonth, (net.get(m.invoiceMonth) ?? 0) + signed);
-        }
-        return net;
+        return { month, closingDate, dueDate, status, total, paid, previousCredit, remaining, itemsCount };
     }
 
     private summary(invoice: ReturnType<CardsService['buildInvoice']>) {
@@ -401,26 +503,26 @@ export class CardsService {
             /** Crédito que veio das faturas anteriores e abateu esta */
             previousCredit: invoice.previousCredit.toFixed(2),
             remaining: invoice.remaining.toFixed(2),
-            itemsCount: invoice.items.filter((m) => m.kind !== 'PAYMENT').length,
+            itemsCount: invoice.itemsCount,
         };
     }
 
-    private toResponse(card: CardRow, movements: Movement[], today: string) {
+    private toResponse(card: CardRow, ledger: CardLedger, today: string) {
         const cycle = cardCycle(card);
 
         // Limite usado: tudo que foi comprado (inclusive parcelas futuras) menos o que já foi pago
         let used = ZERO;
-        for (const m of movements) {
-            used = m.kind === 'CHARGE' ? used.plus(m.row.amount) : used.minus(m.row.amount);
+        for (const totals of ledger.byMonth.values()) {
+            used = used.plus(totals.charges).minus(totals.credits).minus(totals.paid);
         }
         const limit = card.creditLimit ?? ZERO;
         const current = invoiceMonthFor(today, cycle);
 
         // Faturas já fechadas que ainda têm valor a pagar
-        const pending = [...new Set(movements.map((m) => m.invoiceMonth))]
+        const pending = [...ledger.byMonth.keys()]
             .filter((month) => month < current)
             .sort()
-            .map((month) => this.buildInvoice(card, month, movements, today))
+            .map((month) => this.buildInvoice(card, month, ledger, today))
             .filter((invoice) => invoice.status !== 'PAID')
             .map((invoice) => this.summary(invoice));
 
@@ -435,7 +537,7 @@ export class CardsService {
             paymentAccount: card.paymentAccount,
             used: used.toFixed(2),
             available: limit.minus(used).toFixed(2),
-            currentInvoice: this.summary(this.buildInvoice(card, current, movements, today)),
+            currentInvoice: this.summary(this.buildInvoice(card, current, ledger, today)),
             pendingInvoices: pending,
             createdAt: card.createdAt,
         };

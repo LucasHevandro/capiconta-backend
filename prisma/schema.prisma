@@ -181,6 +181,7 @@ model Transaction {
   @@index([userId, date])
   @@index([accountId])
   @@index([accountId, invoiceMonth])
+  @@index([destinationAccountId, invoiceMonth]) // pagamentos de fatura e saldo das contas
   @@index([installmentGroupId])
   @@index([categoryId])
   @@map("transactions")
