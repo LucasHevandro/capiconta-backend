@@ -9,6 +9,11 @@ import { AppModule } from './app.module';
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
   const config = app.get(ConfigService);
+  const isProduction = config.get<string>('NODE_ENV') === 'production';
+
+  // No SIGTERM (deploy ou reinício no Railway) o Nest fecha o servidor e chama os
+  // onModuleDestroy: o Prisma encerra as conexões em vez de cortá-las no meio
+  app.enableShutdownHooks();
 
   app.set('trust proxy', 1);
   app.use(helmet());
@@ -31,23 +36,26 @@ async function bootstrap() {
     }),
   );
 
-  const swagger = new DocumentBuilder()
-    .setTitle('Capiconta API')
-    .setDescription('API de controle financeiro pessoal')
-    .setVersion('1.0')
-    .addBearerAuth()
-    .build();
-  SwaggerModule.setup(
-    'api/docs',
-    app,
-    SwaggerModule.createDocument(app, swagger),
-  );
+  // Documentação só fora de produção: em produção ela expunha todas as rotas e DTOs
+  if (!isProduction) {
+    const swagger = new DocumentBuilder()
+      .setTitle('Capiconta API')
+      .setDescription('API de controle financeiro pessoal')
+      .setVersion('1.0')
+      .addBearerAuth()
+      .build();
+    SwaggerModule.setup(
+      'api/docs',
+      app,
+      SwaggerModule.createDocument(app, swagger),
+    );
+  }
 
   const port = config.get<number>('PORT', 3333);
   await app.listen(port, '0.0.0.0');
 
   console.log(`Capiconta API em http://localhost:${port}/api/v1`);
-  console.log(`Swagger em http://localhost:${port}/api/docs`);
+  if (!isProduction) console.log(`Swagger em http://localhost:${port}/api/docs`);
 }
 
 void bootstrap();
