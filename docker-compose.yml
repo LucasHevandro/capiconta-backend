@@ -1,0 +1,35 @@
+# Banco do Capiconta para desenvolvimento.
+#   npm run db:up    → sobe (ou retoma) o Postgres em segundo plano
+#   npm run db:down  → para o container; os dados ficam no volume
+#   npm run db:reset → apaga o volume e começa do zero
+#
+# Usuário, senha e bancos batem com .env.example e .env.test.example.
+# Se a 5432 já estiver ocupada por um Postgres instalado, defina DB_PORT
+# (ex.: DB_PORT=5433) e ajuste a porta no DATABASE_URL.
+
+name: capiconta
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: capiconta-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: capi
+      POSTGRES_PASSWORD: capi
+      POSTGRES_DB: capiconta
+      TZ: UTC
+    ports:
+      - '${DB_PORT:-5432}:5432'
+    volumes:
+      - capiconta-data:/var/lib/postgresql/data
+      # Roda só na primeira subida (volume vazio): cria o banco dos testes e2e
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: [ 'CMD-SHELL', 'pg_isready -U capi -d capiconta' ]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  capiconta-data:
