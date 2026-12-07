@@ -42,6 +42,7 @@ const KIND_LABEL: Record<DebtPaymentKind, string> = {
     EXTRA: 'Amortização',
     DOWN_PAYMENT: 'Entrada do acordo',
     PAYOFF: 'Quitação',
+    ADJUSTMENT: 'Ajuste de saldo',
 };
 
 @Injectable()
@@ -194,8 +195,13 @@ export class DebtPaymentsService {
             });
             if (locked.count === 0) throw new ConflictException(CHANGED_MESSAGE);
 
-            // Apagar o lançamento apaga o pagamento (cascade) e libera a parcela do cronograma (SetNull)
-            await tx.transaction.delete({ where: { id: latest.transactionId } });
+            if (latest.transactionId) {
+                // Apagar o lançamento apaga o pagamento (cascade) e libera a parcela do cronograma (SetNull)
+                await tx.transaction.delete({ where: { id: latest.transactionId } });
+            } else {
+                // Ajuste de saldo: não tem lançamento, só o registro
+                await tx.debtPayment.delete({ where: { id: latest.id } });
+            }
         });
 
         return this.debts.findOne(userId, debtId);
@@ -314,6 +320,10 @@ export class DebtPaymentsService {
         amountInput?: number,
         interestInput?: number,
     ) {
+        if (kind === DebtPaymentKind.ADJUSTMENT) {
+            throw new BadRequestException('Para ajustar o saldo, edite a dívida e informe o saldo pelo extrato.');
+        }
+
         const balance = debt.currentBalance;
         const next = this.debts.nextDue(debt);
         const scheduleItem =

@@ -311,6 +311,7 @@ enum DebtPaymentKind {
   EXTRA        // amortização além da parcela
   DOWN_PAYMENT // entrada de acordo/renegociação
   PAYOFF       // quitação total
+  ADJUSTMENT   // ajuste de saldo pelo extrato (sem dinheiro, sem lançamento)
 }
 
 model Debt {
@@ -372,8 +373,7 @@ model DebtInstallment {
 model DebtPayment {
   id            String          @id @default(uuid())
   debtId        String          @map("debt_id")
-  transactionId String          @unique @map("transaction_id") // o lançamento de saída que pagou
-  kind          DebtPaymentKind @default(REGULAR)
+  transactionId String?         @unique @map("transaction_id") // o lançamento de saída que pagou (null no ajuste)
   amount        Decimal         @db.Decimal(14, 2)
   interest      Decimal         @db.Decimal(14, 2)              // parte que foi juros
   principal     Decimal         @db.Decimal(14, 2)              // parte que abateu o saldo (pode ser negativa)
@@ -382,7 +382,7 @@ model DebtPayment {
   createdAt     DateTime        @default(now()) @map("created_at")
 
   debt        Debt             @relation(fields: [debtId], references: [id], onDelete: Cascade)
-  transaction Transaction      @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  transaction Transaction?     @relation(fields: [transactionId], references: [id], onDelete: Cascade)
   installment DebtInstallment?
 
   @@index([debtId, paidAt])

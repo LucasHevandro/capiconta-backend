@@ -137,7 +137,7 @@ export class DebtsService {
     }
 
     async update(userId: string, id: string, dto: UpdateDebtDto) {
-        await this.findOwned(userId, id);
+        const debt = await this.findOwned(userId, id);
 
         const accountId =
             dto.accountId === undefined ? undefined : await this.resolveAccount(userId, dto.accountId);
@@ -151,25 +151,70 @@ export class DebtsService {
         const optionalDate = (value: string | null | undefined) =>
             value === undefined ? undefined : value ? toDateOnly(value) : null;
 
-        await this.prisma.debt.update({
-            where: { id },
-            data: {
-                name: dto.name?.trim(),
-                kind: dto.kind,
-                creditor: dto.creditor === undefined ? undefined : dto.creditor?.trim() || null,
-                currentBalance: dto.currentBalance,
-                originalAmount: dto.originalAmount,
-                monthlyRate: dto.monthlyRate === undefined ? undefined : this.percentToRate(dto.monthlyRate),
-                installmentAmount: dto.installmentAmount,
-                totalInstallments: dto.totalInstallments,
-                remainingInstallments: dto.remainingInstallments,
-                dueDay: dto.dueDay,
-                startDate: optionalDate(dto.startDate),
-                firstDueDate: optionalDate(dto.firstDueDate),
-                notes: dto.notes === undefined ? undefined : dto.notes?.trim() || null,
-                accountId,
-                categoryId,
-            },
+        const data = {
+            name: dto.name?.trim(),
+            kind: dto.kind,
+            creditor: dto.creditor === undefined ? undefined : dto.creditor?.trim() || null,
+            originalAmount: dto.originalAmount,
+            monthlyRate: dto.monthlyRate === undefined ? undefined : this.percentToRate(dto.monthlyRate),
+            installmentAmount: dto.installmentAmount,
+            totalInstallments: dto.totalInstallments,
+            remainingInstallments: dto.remainingInstallments,
+            dueDay: dto.dueDay,
+            startDate: optionalDate(dto.startDate),
+            firstDueDate: optionalDate(dto.firstDueDate),
+            notes: dto.notes === undefined ? undefined : dto.notes?.trim() || null,
+            accountId,
+            categoryId,
+        } satisfies Prisma.DebtUncheckedUpdateManyInput;
+
+        const newBalance =
+            dto.currentBalance === undefined ? null : new Prisma.Decimal(dto.currentBalance);
+
+        // Saldo igual (o formulário reenvia tudo) ou dívida sem pagamentos, em que o saldo
+        // é só o ponto de partida: grava direto
+        if (newBalance === null || newBalance.eq(debt.currentBalance) || debt.payments.length === 0) {
+            await this.prisma.debt.update({
+                where: { id },
+                data: { ...data, currentBalance: newBalance ?? undefined },
+            });
+            return this.findOne(userId, id);
+        }
+
+        // Com pagamentos, sobrescrever o saldo quebraria o histórico (o estorno devolve o
+        // saldo de antes do pagamento). A diferença vira um ajuste registrado no histórico.
+        if (debt.status !== DebtStatus.ACTIVE) {
+            throw new BadRequestException(
+                'O saldo de uma dívida quitada ou renegociada não muda. Estorne o último pagamento para reabrir.',
+            );
+        }
+        const paysOff = newBalance.lte(0);
+
+        await this.prisma.$transaction(async (tx) => {
+            const locked = await tx.debt.updateMany({
+                where: { id, updatedAt: debt.updatedAt },
+                data: {
+                    ...data,
+                    currentBalance: newBalance,
+                    ...(paysOff && { status: DebtStatus.PAID_OFF, paidOffAt: new Date() }),
+                },
+            });
+            if (locked.count === 0) {
+                throw new ConflictException('A dívida mudou enquanto era editada. Recarregue e tente de novo.');
+            }
+
+            await tx.debtPayment.create({
+                data: {
+                    debtId: id,
+                    kind: DebtPaymentKind.ADJUSTMENT,
+                    amount: ZERO,
+                    interest: ZERO,
+                    // positivo = saldo baixou; negativo = saldo subiu
+                    principal: debt.currentBalance.minus(newBalance),
+                    balanceAfter: newBalance,
+                    paidAt: toDateOnly(todayDateOnly()),
+                },
+            });
         });
 
         return this.findOne(userId, id);
@@ -285,6 +330,8 @@ export class DebtsService {
             reference && reference.gt(0)
                 ? Math.max(0, Math.min(1, 1 - debt.currentBalance.dividedBy(reference).toNumber()))
                 : null;
+        // Ajuste de saldo não é pagamento
+        const lastPaid = debt.payments.find((p) => p.kind !== DebtPaymentKind.ADJUSTMENT);
         const paidInstallments =
             debt.installments.length > 0
                 ? debt.installments.filter((i) => i.paymentId).length
@@ -321,7 +368,7 @@ export class DebtsService {
             nextDue: next,
             hasSchedule: debt.installments.length > 0,
             paymentsCount: debt.payments.length,
-            lastPaymentAt: debt.payments[0] ? formatDateOnly(debt.payments[0].paidAt) : null,
+            lastPaymentAt: lastPaid ? formatDateOnly(lastPaid.paidAt) : null,
         };
 
         if (!detailed) return base;

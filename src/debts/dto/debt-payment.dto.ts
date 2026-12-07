@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional, OmitType } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
     IsEnum,
+    IsIn,
     IsNumber,
     IsOptional,
     IsPositive,
@@ -18,9 +19,17 @@ import { DebtKind, DebtPaymentKind } from '../../generated/prisma/client';
 import { DATE_REGEX } from '../../common/month';
 import { CreateDebtDto } from './create-debt.dto';
 
+/** Tipos que movem dinheiro. O ajuste de saldo é feito editando a dívida. */
+const PAID_KINDS = [
+    DebtPaymentKind.REGULAR,
+    DebtPaymentKind.EXTRA,
+    DebtPaymentKind.DOWN_PAYMENT,
+    DebtPaymentKind.PAYOFF,
+];
+
 export class CreateDebtPaymentDto {
-    @ApiProperty({ enum: DebtPaymentKind, default: DebtPaymentKind.REGULAR })
-    @IsEnum(DebtPaymentKind)
+    @ApiProperty({ enum: PAID_KINDS, default: DebtPaymentKind.REGULAR })
+    @IsIn(PAID_KINDS, { message: `kind deve ser um destes: ${PAID_KINDS.join(', ')}` })
     kind: DebtPaymentKind;
 
     @ApiPropertyOptional({ example: 620, description: 'Parcela: padrão = próxima parcela. Quitação: padrão = saldo' })
@@ -49,8 +58,8 @@ export class CreateDebtPaymentDto {
 }
 
 export class PaymentPreviewQueryDto {
-    @ApiProperty({ enum: DebtPaymentKind })
-    @IsEnum(DebtPaymentKind)
+    @ApiProperty({ enum: PAID_KINDS })
+    @IsIn(PAID_KINDS, { message: `kind deve ser um destes: ${PAID_KINDS.join(', ')}` })
     kind: DebtPaymentKind;
 
     @ApiPropertyOptional()
