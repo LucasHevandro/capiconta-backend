@@ -10,7 +10,6 @@ import {
     Patch,
     Post,
     Query,
-    UseGuards,
 } from '@nestjs/common';
 import {
     ApiBearerAuth,
@@ -18,7 +17,6 @@ import {
     ApiOperation,
     ApiTags,
 } from '@nestjs/swagger';
-import { JwtGuard } from '../auth/guards/jwt.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { CategoriesService } from './categories.service';
 import { CreateCategoryDto } from './dto/create-category.dto';
@@ -27,7 +25,6 @@ import { ListCategoriesQueryDto } from './dto/list-categories-query.dto';
 
 @ApiTags('Categorias')
 @ApiBearerAuth()
-@UseGuards(JwtGuard)
 @Controller('categories')
 export class CategoriesController {
     constructor(private categories: CategoriesService) { }

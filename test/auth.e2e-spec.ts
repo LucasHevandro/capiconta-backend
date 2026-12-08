@@ -313,6 +313,42 @@ describe('Esqueci e redefinir senha', () => {
     });
 });
 
+describe('Login obrigatório por padrão', () => {
+    // X3 do code review: o JwtGuard é global; só o que tem @Public() abre sem token
+    const PROTECTED = [
+        '/accounts',
+        '/auth/me',
+        '/budgets',
+        '/budgets/suggestions',
+        '/cards',
+        '/categories',
+        '/debts',
+        '/forecast',
+        '/goals',
+        '/goals/suggestions/emergency',
+        '/overview',
+        '/recurrences',
+        '/transactions',
+        '/transactions/summary',
+    ];
+
+    it.each(PROTECTED)('GET %s sem token dá 401', async (path) => {
+        await get(path).expect(401);
+    });
+
+    it('as mesmas rotas respondem com token', async () => {
+        const { body } = await registerUser();
+        for (const path of PROTECTED) {
+            const res = await get(path).set('Authorization', bearer(body.accessToken));
+            expect([path, res.status]).toEqual([path, 200]);
+        }
+    });
+
+    it('health continua aberto', async () => {
+        await get('/health').expect(200);
+    });
+});
+
 describe('Limite de requisições', () => {
     it('bloqueia o 6º cadastro do mesmo IP no mesmo minuto', async () => {
         // O guard roda antes da validação, então pedidos inválidos também contam

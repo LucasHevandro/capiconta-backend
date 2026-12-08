@@ -24,15 +24,16 @@ import { LoginDto } from './dto/login.dto';
 import { GoogleLoginDto } from './dto/google-login.dto';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
-import { JwtGuard } from './guards/jwt.guard';
 import { JwtRefreshGuard } from './guards/jwt-refresh.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
+import { Public } from './decorators/public.decorator';
 
 @ApiTags('Auth')
 @Controller('auth')
 export class AuthController {
     constructor(private authService: AuthService) { }
 
+    @Public()
     @Post('register')
     @Throttle({ default: { limit: 5, ttl: 60_000 } })
     @ApiOperation({ summary: 'Cadastrar novo usuário' })
@@ -42,6 +43,7 @@ export class AuthController {
         return this.authService.register(dto);
     }
 
+    @Public()
     @Post('login')
     @Throttle({ default: { limit: 5, ttl: 60_000 } })
     @HttpCode(HttpStatus.OK)
@@ -52,6 +54,7 @@ export class AuthController {
         return this.authService.login(dto);
     }
 
+    @Public()
     @Post('google')
     @Throttle({ default: { limit: 10, ttl: 60_000 } })
     @HttpCode(HttpStatus.OK)
@@ -62,6 +65,8 @@ export class AuthController {
         return this.authService.googleLogin(dto.credential);
     }
 
+    // Público para o JwtGuard global (o access token já venceu); quem confere é o JwtRefreshGuard
+    @Public()
     @Post('refresh')
     @HttpCode(HttpStatus.OK)
     @UseGuards(JwtRefreshGuard)
@@ -73,7 +78,6 @@ export class AuthController {
 
     @Post('logout')
     @HttpCode(HttpStatus.OK)
-    @UseGuards(JwtGuard)
     @ApiBearerAuth()
     @ApiOperation({ summary: 'Encerrar todas as sessões do usuário' })
     logout(@CurrentUser('id') userId: string) {
@@ -81,13 +85,13 @@ export class AuthController {
     }
 
     @Get('me')
-    @UseGuards(JwtGuard)
     @ApiBearerAuth()
     @ApiOperation({ summary: 'Dados do usuário autenticado' })
     me(@CurrentUser('id') userId: string) {
         return this.authService.me(userId);
     }
 
+    @Public()
     @Post('forgot-password')
     @Throttle({ default: { limit: 3, ttl: 60_000 } })
     @HttpCode(HttpStatus.OK)
@@ -97,6 +101,7 @@ export class AuthController {
         return this.authService.forgotPassword(dto.email);
     }
 
+    @Public()
     @Post('reset-password')
     @Throttle({ default: { limit: 5, ttl: 60_000 } })
     @HttpCode(HttpStatus.OK)

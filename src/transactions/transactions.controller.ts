@@ -10,7 +10,6 @@ import {
     Patch,
     Post,
     Query,
-    UseGuards,
 } from '@nestjs/common';
 import {
     ApiBadRequestResponse,
@@ -19,7 +18,6 @@ import {
     ApiOperation,
     ApiTags,
 } from '@nestjs/swagger';
-import { JwtGuard } from '../auth/guards/jwt.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { TransactionsService } from './transactions.service';
 import { CreateTransactionDto } from './dto/create-transaction.dto';
@@ -32,7 +30,6 @@ import { TransactionScopeQueryDto } from './dto/transaction-scope-query.dto';
 
 @ApiTags('Lançamentos')
 @ApiBearerAuth()
-@UseGuards(JwtGuard)
 @Controller('transactions')
 export class TransactionsController {
     constructor(private transactions: TransactionsService) { }

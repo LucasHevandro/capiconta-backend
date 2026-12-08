@@ -10,7 +10,6 @@ import {
     Patch,
     Post,
     Query,
-    UseGuards,
 } from '@nestjs/common';
 import {
     ApiBearerAuth,
@@ -19,7 +18,6 @@ import {
     ApiParam,
     ApiTags,
 } from '@nestjs/swagger';
-import { JwtGuard } from '../auth/guards/jwt.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { ListAccountsQueryDto } from '../accounts/dto/list-accounts-query.dto';
 import { CardsService } from './cards.service';
@@ -29,7 +27,6 @@ import { PayInvoiceDto } from './dto/pay-invoice.dto';
 
 @ApiTags('Cartões')
 @ApiBearerAuth()
-@UseGuards(JwtGuard)
 @Controller('cards')
 export class CardsController {
     constructor(private cards: CardsService) { }

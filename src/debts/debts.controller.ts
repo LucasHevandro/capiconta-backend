@@ -11,7 +11,6 @@ import {
     Post,
     Put,
     Query,
-    UseGuards,
 } from '@nestjs/common';
 import {
     ApiBearerAuth,
@@ -19,7 +18,6 @@ import {
     ApiOperation,
     ApiTags,
 } from '@nestjs/swagger';
-import { JwtGuard } from '../auth/guards/jwt.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { DebtsService } from './debts.service';
 import { CreateDebtDto } from './dto/create-debt.dto';
@@ -28,7 +26,6 @@ import { ListDebtsQueryDto, ReplaceInstallmentsDto } from './dto/debt-queries.dt
 
 @ApiTags('Dívidas')
 @ApiBearerAuth()
-@UseGuards(JwtGuard)
 @Controller('debts')
 export class DebtsController {
     constructor(private debts: DebtsService) { }

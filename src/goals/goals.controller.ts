@@ -10,10 +10,8 @@ import {
     Patch,
     Post,
     Query,
-    UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiConflictResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { JwtGuard } from '../auth/guards/jwt.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { ListAccountsQueryDto } from '../accounts/dto/list-accounts-query.dto';
 import { GoalsService } from './goals.service';
@@ -23,7 +21,6 @@ import { ContributeDto } from './dto/contribute.dto';
 
 @ApiTags('Metas')
 @ApiBearerAuth()
-@UseGuards(JwtGuard)
 @Controller('goals')
 export class GoalsController {
     constructor(private goals: GoalsService) { }

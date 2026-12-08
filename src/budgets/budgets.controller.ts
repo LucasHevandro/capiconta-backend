@@ -7,10 +7,8 @@ import {
     ParseUUIDPipe,
     Put,
     Query,
-    UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
-import { JwtGuard } from '../auth/guards/jwt.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { MonthQueryDto } from '../transactions/dto/list-transactions-query.dto';
 import { BudgetsService } from './budgets.service';
@@ -18,7 +16,6 @@ import { SetBudgetDto } from './dto/set-budget.dto';
 
 @ApiTags('Orçamento')
 @ApiBearerAuth()
-@UseGuards(JwtGuard)
 @Controller('budgets')
 export class BudgetsController {
     constructor(private budgets: BudgetsService) { }

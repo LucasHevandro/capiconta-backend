@@ -9,7 +9,6 @@ import {
     ParseUUIDPipe,
     Post,
     Query,
-    UseGuards,
 } from '@nestjs/common';
 import {
     ApiBadRequestResponse,
@@ -18,7 +17,6 @@ import {
     ApiOperation,
     ApiTags,
 } from '@nestjs/swagger';
-import { JwtGuard } from '../auth/guards/jwt.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { DebtPaymentsService } from './debt-payments.service';
 import { PayoffPlanService } from './payoff-plan.service';
@@ -31,7 +29,6 @@ import { PayoffPlanDto } from './dto/payoff-plan.dto';
 
 @ApiTags('Dívidas')
 @ApiBearerAuth()
-@UseGuards(JwtGuard)
 @Controller('debts')
 export class DebtPaymentsController {
     constructor(

@@ -18,6 +18,7 @@ import { OverviewModule } from './overview/overview.module';
 import { HealthModule } from './health/health.module';
 import { PrismaExceptionFilter } from './common/filters/prisma-exception.filter';
 import { validateEnv } from './config/env.validation';
+import { JwtGuard } from './auth/guards/jwt.guard';
 
 @Module({
   imports: [
@@ -40,6 +41,7 @@ import { validateEnv } from './config/env.validation';
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },
+    { provide: APP_GUARD, useClass: JwtGuard },
     { provide: APP_FILTER, useClass: PrismaExceptionFilter },
   ],
 })

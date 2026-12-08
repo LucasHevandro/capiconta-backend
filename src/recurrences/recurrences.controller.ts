@@ -10,7 +10,6 @@ import {
     Patch,
     Post,
     Query,
-    UseGuards,
 } from '@nestjs/common';
 import {
     ApiBearerAuth,
@@ -18,7 +17,6 @@ import {
     ApiOperation,
     ApiTags,
 } from '@nestjs/swagger';
-import { JwtGuard } from '../auth/guards/jwt.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { MonthQueryDto } from '../transactions/dto/list-transactions-query.dto';
 import { RecurrencesService } from './recurrences.service';
@@ -28,7 +26,6 @@ import { PayRecurrenceDto, RequiredMonthQueryDto } from './dto/pay-recurrence.dt
 
 @ApiTags('Contas fixas')
 @ApiBearerAuth()
-@UseGuards(JwtGuard)
 @Controller('recurrences')
 export class RecurrencesController {
     constructor(private recurrences: RecurrencesService) { }
