@@ -1,4 +1,5 @@
 import { dueDateFor, shiftMonth } from '../common/month';
+import { Prisma } from '../generated/prisma/client';
 
 /**
  * Regras de fatura. A fatura é identificada pelo mês em que VENCE (AAAA-MM).
@@ -67,4 +68,55 @@ export function carriedCreditCents(netByMonth: Map<string, number>, month: strin
         carry = Math.max(0, carry - netByMonth.get(previous)!);
     }
     return carry;
+}
+
+
+export type InvoiceStatus = 'OPEN' | 'CLOSED' | 'PARTIAL' | 'PAID' | 'OVERDUE';
+
+/** Totais de uma fatura. itemsCount = compras + estornos (pagamentos não contam). */
+export interface InvoiceTotals {
+    charges: Prisma.Decimal;
+    credits: Prisma.Decimal;
+    paid: Prisma.Decimal;
+    itemsCount: number;
+}
+
+const ZERO = new Prisma.Decimal(0);
+
+/** Diferença menor que meio centavo conta como zero. */
+export const INVOICE_EPSILON = new Prisma.Decimal('0.005');
+
+export const emptyInvoiceTotals = (): InvoiceTotals => ({ charges: ZERO, credits: ZERO, paid: ZERO, itemsCount: 0 });
+
+/**
+ * Fatura do mês a partir dos totais: quanto falta pagar e em que situação está.
+ * - OPEN: ainda não fechou;
+ * - PAID: fechou e não falta nada (crédito de faturas anteriores também abate);
+ * - OVERDUE: venceu com valor em aberto;
+ * - PARTIAL / CLOSED: fechou e falta pagar, com ou sem pagamento parcial.
+ */
+export function settleInvoice(
+    month: string,
+    cycle: CardCycle,
+    totals: InvoiceTotals,
+    previousCreditCents: number,
+    today: string,
+) {
+    const { charges, credits, paid, itemsCount } = totals;
+    const previousCredit = new Prisma.Decimal(previousCreditCents).dividedBy(100);
+
+    const total = charges.minus(credits);
+    const rawRemaining = total.minus(paid).minus(previousCredit);
+    const remaining = rawRemaining.lt(0) ? ZERO : rawRemaining;
+    const closingDate = closingDateFor(month, cycle);
+    const dueDate = dueDateForInvoice(month, cycle);
+
+    let status: InvoiceStatus;
+    if (today < closingDate) status = 'OPEN';
+    else if (remaining.lte(INVOICE_EPSILON)) status = 'PAID';
+    else if (today > dueDate) status = 'OVERDUE';
+    else if (paid.gt(0)) status = 'PARTIAL';
+    else status = 'CLOSED';
+
+    return { month, closingDate, dueDate, status, total, paid, previousCredit, remaining, itemsCount };
 }

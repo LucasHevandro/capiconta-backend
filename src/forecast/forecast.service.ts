@@ -13,10 +13,8 @@ import {
     todayDateOnly,
 } from '../common/month';
 import { formatMoney } from '../common/money';
+import { estimateVariableSpending, type VariableBasis } from './variable-spending';
 import type { ForecastQueryDto } from './dto/forecast-query.dto';
-
-
-type VariableBasis = 'LAST_MONTHS' | 'CURRENT_MONTH_PACE' | 'MANUAL' | 'NONE';
 
 type OutstandingInvoice = Awaited<ReturnType<CardsService['outstandingInvoices']>>[number];
 
@@ -192,35 +190,7 @@ export class ForecastService {
             byMonth.set(month, (byMonth.get(month) ?? 0) + row.amount.toNumber());
         }
 
-        const spentThisMonth = byMonth.get(start) ?? 0;
-        const previous = [1, 2, 3]
-            .map((i) => byMonth.get(shiftMonth(start, -i)))
-            .filter((v): v is number => v !== undefined);
-
-        if (previous.length > 0) {
-            return {
-                estimate: previous.reduce((s, v) => s + v, 0) / previous.length,
-                basis: 'LAST_MONTHS' as VariableBasis,
-                basisMonths: previous.length,
-                spentThisMonth,
-            };
-        }
-
-        if (spentThisMonth > 0) {
-            const today = todayDateOnly();
-            const day = Number(today.slice(8, 10));
-            const [y, m] = start.split('-').map(Number);
-            const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
-            return {
-                // Ritmo até hoje projetado para o mês inteiro (mínimo: o já gasto)
-                estimate: Math.max(spentThisMonth, (spentThisMonth / Math.max(day, 1)) * daysInMonth),
-                basis: 'CURRENT_MONTH_PACE' as VariableBasis,
-                basisMonths: 0,
-                spentThisMonth,
-            };
-        }
-
-        return { estimate: 0, basis: 'NONE' as VariableBasis, basisMonths: 0, spentThisMonth };
+        return estimateVariableSpending(byMonth, start, todayDateOnly());
     }
 
     /** Lançamentos previstos (não pagos e fora de conta fixa); atrasados entram no mês atual. */

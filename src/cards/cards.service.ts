@@ -7,14 +7,22 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { AccountType, Prisma, TransactionType } from '../generated/prisma/client';
 import { MONTH_REGEX, formatDateOnly, toDateOnly, todayDateOnly } from '../common/month';
-import { carriedCreditCents, cardCycle, closingDateFor, dueDateForInvoice, invoiceMonthFor } from './invoice';
+import {
+    INVOICE_EPSILON,
+    carriedCreditCents,
+    cardCycle,
+    emptyInvoiceTotals,
+    invoiceMonthFor,
+    settleInvoice,
+    type InvoiceStatus,
+    type InvoiceTotals,
+} from './invoice';
 import { CreateCardDto } from './dto/create-card.dto';
 import { UpdateCardDto } from './dto/update-card.dto';
 import { PayInvoiceDto } from './dto/pay-invoice.dto';
 import { AccountsService } from '../accounts/accounts.service';
 
 const ZERO = new Prisma.Decimal(0);
-const EPSILON = new Prisma.Decimal('0.005');
 
 const CARD_INCLUDE = {
     paymentAccount: { select: { id: true, name: true } },
@@ -38,14 +46,6 @@ interface Movement {
     row: MovementRow;
 }
 
-/** Totais de uma fatura. itemsCount = compras + estornos (pagamentos não contam). */
-interface InvoiceTotals {
-    charges: Prisma.Decimal;
-    credits: Prisma.Decimal;
-    paid: Prisma.Decimal;
-    itemsCount: number;
-}
-
 /**
  * Totais de cada fatura do cartão, somados no banco. As telas de cartões e a previsão
  * só precisam dos totais; as compras uma a uma são buscadas só na fatura aberta na tela.
@@ -56,9 +56,7 @@ interface CardLedger {
     net: Map<string, number>;
 }
 
-const emptyTotals = (): InvoiceTotals => ({ charges: ZERO, credits: ZERO, paid: ZERO, itemsCount: 0 });
-
-export type InvoiceStatus = 'OPEN' | 'CLOSED' | 'PARTIAL' | 'PAID' | 'OVERDUE';
+export type { InvoiceStatus };
 
 @Injectable()
 export class CardsService {
@@ -209,11 +207,11 @@ export class CardsService {
         const ledger = (await this.loadLedgers(userId, [card])).get(id)!;
         const invoice = this.buildInvoice(card, month, ledger, todayDateOnly());
 
-        if (invoice.remaining.lte(EPSILON)) {
+        if (invoice.remaining.lte(INVOICE_EPSILON)) {
             throw new ConflictException('Esta fatura não tem valor a pagar.');
         }
         const amount = dto.amount !== undefined ? new Prisma.Decimal(dto.amount) : invoice.remaining;
-        if (amount.gt(invoice.remaining.plus(EPSILON))) {
+        if (amount.gt(invoice.remaining.plus(INVOICE_EPSILON))) {
             throw new BadRequestException(
                 `O valor é maior que o restante da fatura (R$ ${invoice.remaining.toFixed(2)}).`,
             );
@@ -282,7 +280,7 @@ export class CardsService {
             const ledger = ledgers.get(card.id)!;
             for (const month of ledger.byMonth.keys()) {
                 const invoice = this.buildInvoice(card, month, ledger, today);
-                if (invoice.remaining.lte(EPSILON)) continue;
+                if (invoice.remaining.lte(INVOICE_EPSILON)) continue;
                 result.push({
                     cardId: card.id,
                     cardName: card.name,
@@ -373,7 +371,7 @@ export class CardsService {
 
         const add = (cardId: string, month: string, kind: MovementKind, amount: Prisma.Decimal, count: number) => {
             const ledger = result.get(cardId)!;
-            const totals = ledger.byMonth.get(month) ?? emptyTotals();
+            const totals = ledger.byMonth.get(month) ?? emptyInvoiceTotals();
             if (kind === 'CHARGE') totals.charges = totals.charges.plus(amount);
             else if (kind === 'CREDIT') totals.credits = totals.credits.plus(amount);
             else totals.paid = totals.paid.plus(amount);
@@ -470,26 +468,14 @@ export class CardsService {
     }
 
     private buildInvoice(card: CardRow, month: string, ledger: CardLedger, today: string) {
-        const cycle = cardCycle(card);
-        const { charges, credits, paid, itemsCount } = ledger.byMonth.get(month) ?? emptyTotals();
-
-        // Sobra das faturas anteriores (pagamento a mais, estorno) abate esta
-        const previousCredit = new Prisma.Decimal(carriedCreditCents(ledger.net, month)).dividedBy(100);
-
-        const total = charges.minus(credits);
-        const rawRemaining = total.minus(paid).minus(previousCredit);
-        const remaining = rawRemaining.lt(0) ? ZERO : rawRemaining;
-        const closingDate = closingDateFor(month, cycle);
-        const dueDate = dueDateForInvoice(month, cycle);
-
-        let status: InvoiceStatus;
-        if (today < closingDate) status = 'OPEN';
-        else if (remaining.lte(EPSILON)) status = 'PAID';
-        else if (today > dueDate) status = 'OVERDUE';
-        else if (paid.gt(0)) status = 'PARTIAL';
-        else status = 'CLOSED';
-
-        return { month, closingDate, dueDate, status, total, paid, previousCredit, remaining, itemsCount };
+        return settleInvoice(
+            month,
+            cardCycle(card),
+            ledger.byMonth.get(month) ?? emptyInvoiceTotals(),
+            // Sobra das faturas anteriores (pagamento a mais, estorno) abate esta
+            carriedCreditCents(ledger.net, month),
+            today,
+        );
     }
 
     private summary(invoice: ReturnType<CardsService['buildInvoice']>) {

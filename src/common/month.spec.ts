@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { dueDateFor, formatDateOnly, monthRange, shiftDate, shiftMonth, toDateOnly } from './month';
+import { dueDateFor, formatDateOnly, monthRange, shiftDate, shiftMonth, toDateOnly, daysInMonth, monthsBetween } from './month';
 
 describe('shiftMonth', () => {
     it('soma e subtrai meses atravessando o ano', () => {
@@ -52,5 +52,27 @@ describe('toDateOnly', () => {
         expect(() => toDateOnly('2027-02-29')).toThrow(BadRequestException);
         expect(() => toDateOnly('2026-02-31')).toThrow(BadRequestException);
         expect(() => toDateOnly('2026-13-01')).toThrow(BadRequestException);
+    });
+});
+
+
+describe('monthsBetween', () => {
+    it.each([
+        ['2026-12', '2027-03', 3],
+        ['2026-05', '2026-05', 0],
+        ['2027-01', '2026-11', -2],
+    ])('%s → %s = %p', (from, to, months) => {
+        expect(monthsBetween(from, to)).toBe(months);
+    });
+});
+
+describe('daysInMonth', () => {
+    it.each([
+        ['2026-02', 28],
+        ['2028-02', 29],
+        ['2026-04', 30],
+        ['2026-12', 31],
+    ])('%s tem %p dias', (month, days) => {
+        expect(daysInMonth(month)).toBe(days);
     });
 });

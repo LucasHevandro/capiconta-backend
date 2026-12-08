@@ -6,30 +6,23 @@ import {
     BudgetKind,
     CategoryKind,
     TransactionType,
-    type Budget,
 } from '../generated/prisma/client';
 import {
     MONTH_REGEX,
     currentMonth,
     formatDateOnly,
     monthRange,
+    daysInMonth,
     shiftMonth,
     todayDateOnly,
 } from '../common/month';
 import { formatMoney } from '../common/money';
 import { SetBudgetDto } from './dto/set-budget.dto';
+import { budgetLine, resolveBudget, type CategoryActivity } from './budget-rules';
 
 const EPSILON = 0.005;
 
-export type BudgetStatus = 'OK' | 'WARNING' | 'OVER';
-
-interface CategoryActivity {
-    spent: number;
-    /** Gasto que não acompanha o ritmo do mês: conta fixa, parcela, dívida */
-    spentFixed: number;
-    /** Previstos não pagos + contas fixas ainda pendentes no mês */
-    committed: number;
-}
+export type { BudgetStatus } from './budget-rules';
 
 @Injectable()
 export class BudgetsService {
@@ -59,16 +52,15 @@ export class BudgetsService {
         const today = todayDateOnly();
         const thisMonth = currentMonth();
         const isCurrent = month === thisMonth;
-        const [y, m] = month.split('-').map(Number);
-        const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+        const days = daysInMonth(month);
         const day = Number(today.slice(8, 10));
-        const daysLeft = isCurrent ? daysInMonth - day + 1 : month > thisMonth ? daysInMonth : 0;
+        const daysLeft = isCurrent ? days - day + 1 : month > thisMonth ? days : 0;
 
         const items: ReturnType<BudgetsService['item']>[] = [];
         const unbudgeted: { category: (typeof categories)[number]; spent: string; committed: string }[] = [];
 
         for (const category of categories) {
-            const resolved = this.resolve(budgets, category.id, month);
+            const resolved = resolveBudget(budgets, category.id, month);
             const act = activity.get(category.id) ?? { spent: 0, spentFixed: 0, committed: 0 };
 
             if (resolved.amount === null) {
@@ -77,7 +69,7 @@ export class BudgetsService {
                 }
                 continue;
             }
-            items.push(this.item(category, resolved, act, { isCurrent, day, daysInMonth }));
+            items.push(this.item(category, resolved, act, { isCurrent, day, daysInMonth: days }));
         }
 
         // Mais perto de estourar primeiro
@@ -91,7 +83,7 @@ export class BudgetsService {
         return {
             month,
             isCurrent,
-            daysInMonth,
+            daysInMonth: days,
             daysLeft,
             totals: {
                 budgeted: formatMoney(budgeted),
@@ -185,52 +177,15 @@ export class BudgetsService {
         return this.summary(userId, month);
     }
 
-    // ─── Helpers ────────────────────────────────────────────────────────────
-    /** Ajuste do mês, senão o último padrão que começou até este mês. */
-    private resolve(budgets: Budget[], categoryId: string, month: string) {
-        const own = budgets.filter((b) => b.categoryId === categoryId);
-        const override = own.find((b) => b.kind === BudgetKind.MONTH && b.month === month);
-        const defaults = own.filter((b) => b.kind === BudgetKind.DEFAULT); // já em ordem de mês
-        const current = defaults.at(-1);
-        const defaultAmount = current?.amount ? current.amount.toNumber() : null;
-
-        if (override) {
-            return {
-                amount: override.amount ? override.amount.toNumber() : null,
-                source: 'MONTH' as const,
-                defaultAmount,
-                defaultSince: current?.month ?? null,
-            };
-        }
-        return {
-            amount: defaultAmount,
-            source: 'DEFAULT' as const,
-            defaultAmount,
-            defaultSince: current?.month ?? null,
-        };
-    }
 
     private item(
         category: { id: string; name: string; color: string | null; archived: boolean },
-        resolved: ReturnType<BudgetsService['resolve']>,
+        resolved: ReturnType<typeof resolveBudget>,
         act: CategoryActivity,
         time: { isCurrent: boolean; day: number; daysInMonth: number },
     ) {
         const amount = resolved.amount ?? 0;
-        const used = act.spent + act.committed;
-        const percent = amount > 0 ? Math.round((act.spent / amount) * 100) : act.spent > EPSILON ? 100 : 0;
-
-        let status: BudgetStatus = 'OK';
-        if (act.spent > amount + EPSILON) status = 'OVER';
-        else if (used > amount + EPSILON || (amount > 0 && used >= amount * 0.8)) status = 'WARNING';
-
-        // Projeção só no mês atual: o dia a dia segue o ritmo; fixas e previstos entram cheios
-        let projected: string | null = null;
-        if (time.isCurrent) {
-            const variable = act.spent - act.spentFixed;
-            const pace = (variable / Math.max(time.day, 1)) * time.daysInMonth;
-            projected = formatMoney(act.spentFixed + act.committed + Math.max(variable, pace));
-        }
+        const line = budgetLine(amount, act, time);
 
         return {
             category,
@@ -240,10 +195,10 @@ export class BudgetsService {
             defaultSince: resolved.defaultSince,
             spent: formatMoney(act.spent),
             committed: formatMoney(act.committed),
-            remaining: formatMoney(amount - used),
-            percent,
-            status,
-            projected,
+            remaining: formatMoney(line.remaining),
+            percent: line.percent,
+            status: line.status,
+            projected: line.projected === null ? null : formatMoney(line.projected),
         };
     }
 

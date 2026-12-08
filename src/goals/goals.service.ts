@@ -20,10 +20,12 @@ import {
     todayDateOnly,
 } from '../common/month';
 import { formatMoney } from '../common/money';
+import { goalProgress } from './goal-progress';
 import { CreateGoalDto } from './dto/create-goal.dto';
 import { UpdateGoalDto } from './dto/update-goal.dto';
 import { ContributeDto } from './dto/contribute.dto';
 import { AccountsService } from '../accounts/accounts.service';
+
 
 const EPSILON = 0.005;
 
@@ -46,12 +48,7 @@ const GOAL_INCLUDE = {
 type GoalWithRelations = Prisma.GoalGetPayload<{ include: typeof GOAL_INCLUDE }>;
 type Contribution = GoalWithRelations['contributions'][number];
 
-/** Meses entre dois AAAA-MM: ("2026-12", "2027-03") → 3 */
-function monthDiff(from: string, to: string) {
-    const [fy, fm] = from.split('-').map(Number);
-    const [ty, tm] = to.split('-').map(Number);
-    return ty * 12 + tm - (fy * 12 + fm);
-}
+
 
 /** Valor do aporte: com transferência ligada, vale o valor dela (pode ter sido editada em Lançamentos). */
 function signedValue(c: Contribution) {
@@ -255,56 +252,36 @@ export class GoalsService {
     }
 
     private toResponse(goal: GoalWithRelations, withContributions = false) {
-        const target = goal.targetAmount.toNumber();
-        const saved = goal.contributions.reduce((s, c) => s + signedValue(c), 0);
-        const remaining = Math.max(0, target - saved);
-        const reached = saved >= target - EPSILON;
-        const thisMonth = currentMonth();
-
-        // Ritmo: média líquida por mês nos últimos meses (até 3, contando o atual e desde a criação)
-        const createdMonth = formatDateOnly(goal.createdAt).slice(0, 7);
-        const firstContribution = goal.contributions.at(-1);
-        const startMonth = [createdMonth, firstContribution ? formatDateOnly(firstContribution.date).slice(0, 7) : createdMonth]
-            .sort()[0];
-        const window = Math.max(1, Math.min(3, monthDiff(startMonth, thisMonth) + 1));
-        const windowStart = shiftMonth(thisMonth, -(window - 1));
-        const recent = goal.contributions
-            .filter((c) => formatDateOnly(c.date).slice(0, 7) >= windowStart)
-            .reduce((s, c) => s + signedValue(c), 0);
-        const pace = recent / window;
-
-        const projectedMonth =
-            reached ? null : pace > EPSILON ? shiftMonth(thisMonth, Math.ceil(remaining / pace)) : null;
-
-        let monthsLeft: number | null = null;
-        let monthlyNeeded: number | null = null;
-        let onTrack: boolean | null = null;
-        if (goal.targetDate) {
-            const targetMonth = formatDateOnly(goal.targetDate).slice(0, 7);
-            monthsLeft = Math.max(0, monthDiff(thisMonth, targetMonth) + 1); // conta o mês atual
-            monthlyNeeded = reached ? 0 : monthsLeft > 0 ? remaining / monthsLeft : remaining;
-            onTrack = reached || (projectedMonth !== null && projectedMonth <= targetMonth);
-        }
+        const progress = goalProgress({
+            target: goal.targetAmount.toNumber(),
+            createdMonth: formatDateOnly(goal.createdAt).slice(0, 7),
+            targetMonth: goal.targetDate ? formatDateOnly(goal.targetDate).slice(0, 7) : null,
+            thisMonth: currentMonth(),
+            movements: goal.contributions.map((c) => ({
+                month: formatDateOnly(c.date).slice(0, 7),
+                value: signedValue(c),
+            })),
+        });
 
         return {
             id: goal.id,
             name: goal.name,
-            targetAmount: formatMoney(target),
+            targetAmount: formatMoney(goal.targetAmount),
             targetDate: goal.targetDate ? formatDateOnly(goal.targetDate) : null,
             color: goal.color,
             status: goal.status,
             completedAt: goal.completedAt,
             notes: goal.notes,
             account: goal.account,
-            saved: formatMoney(saved),
-            remaining: formatMoney(remaining),
-            percent: target > 0 ? Math.round((saved / target) * 100) : 0,
-            reached,
-            pace: formatMoney(pace),
-            projectedMonth,
-            monthsLeft,
-            monthlyNeeded: monthlyNeeded === null ? null : formatMoney(monthlyNeeded),
-            onTrack,
+            saved: formatMoney(progress.saved),
+            remaining: formatMoney(progress.remaining),
+            percent: progress.percent,
+            reached: progress.reached,
+            pace: formatMoney(progress.pace),
+            projectedMonth: progress.projectedMonth,
+            monthsLeft: progress.monthsLeft,
+            monthlyNeeded: progress.monthlyNeeded === null ? null : formatMoney(progress.monthlyNeeded),
+            onTrack: progress.onTrack,
             lastContributionAt: goal.contributions[0] ? formatDateOnly(goal.contributions[0].date) : null,
             createdAt: goal.createdAt,
             ...(withContributions && {
