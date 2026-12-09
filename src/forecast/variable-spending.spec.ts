@@ -20,10 +20,28 @@ describe('estimateVariableSpending', () => {
     });
 
     it('sem histórico: ritmo do mês atual projetado para o mês inteiro', () => {
-        const result = estimateVariableSpending(new Map([['2026-12', 500]]), '2026-12', '2026-12-10');
+        const result = estimateVariableSpending(new Map([['2026-12', 500]]), '2026-12', '2026-12-20');
 
-        // 500 em 10 dias → 50/dia × 31 dias
-        expect(result).toMatchObject({ estimate: 1550, basis: 'CURRENT_MONTH_PACE', basisMonths: 0 });
+        // 500 em 20 dias → 25/dia × 31 dias
+        expect(result).toMatchObject({ estimate: 775, basis: 'CURRENT_MONTH_PACE', basisMonths: 0 });
+    });
+
+    it('a projeção começa no 15º dia', () => {
+        const result = estimateVariableSpending(new Map([['2026-12', 1500]]), '2026-12', '2026-12-15');
+
+        // 1.500 em 15 dias → 100/dia × 31 dias
+        expect(result).toMatchObject({ estimate: 3100, basis: 'CURRENT_MONTH_PACE' });
+    });
+
+    it('começo do mês: só o já gasto, sem projetar (aluguel no dia 7 não vira 8.600/mês)', () => {
+        const result = estimateVariableSpending(new Map([['2026-12', 1950]]), '2026-12', '2026-12-07');
+
+        expect(result).toEqual({
+            estimate: 1950,
+            basis: 'CURRENT_MONTH_SO_FAR',
+            basisMonths: 0,
+            spentThisMonth: 1950,
+        });
     });
 
     it('nada gasto: zero', () => {

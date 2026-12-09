@@ -66,11 +66,22 @@ describe('budgetLine', () => {
         const line = budgetLine(
             1000,
             { spent: 400, spentFixed: 100, committed: 50 },
-            { isCurrent: true, day: 10, daysInMonth: 30 },
+            { isCurrent: true, day: 15, daysInMonth: 30 },
         );
 
-        // variável 300 em 10 dias → 900 no mês; + 100 fixas + 50 previstos
-        expect(line.projected).toBe(1050);
+        // variável 300 em 15 dias → 600 no mês; + 100 fixas + 50 previstos
+        expect(line.projected).toBe(750);
+    });
+
+    it('começo do mês: sem projeção (a compra do mês no dia 8 não vira 2.000 no mês)', () => {
+        const line = budgetLine(
+            400,
+            { spent: 450, spentFixed: 0, committed: 0 },
+            { isCurrent: true, day: 8, daysInMonth: 31 },
+        );
+
+        expect(line.projected).toBeNull();
+        expect(line.status).toBe('OVER'); // a situação continua valendo
     });
 
     it('sem limite e com gasto: 100%', () => {

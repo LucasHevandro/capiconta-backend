@@ -1,6 +1,7 @@
 import { daysInMonth, shiftMonth } from '../common/month';
+import { projectMonthPace } from '../common/pace';
 
-export type VariableBasis = 'LAST_MONTHS' | 'CURRENT_MONTH_PACE' | 'MANUAL' | 'NONE';
+export type VariableBasis = 'LAST_MONTHS' | 'CURRENT_MONTH_PACE' | 'CURRENT_MONTH_SO_FAR' | 'MANUAL' | 'NONE';
 
 /**
  * Estimativa do gasto do dia a dia de um mês. Função pura: o service só soma os gastos
@@ -8,6 +9,8 @@ export type VariableBasis = 'LAST_MONTHS' | 'CURRENT_MONTH_PACE' | 'MANUAL' | 'N
  *
  * - Média dos últimos 3 meses completos que têm algum gasto;
  * - sem histórico, o ritmo do mês atual projetado para o mês inteiro (mínimo: o já gasto);
+ * - no começo do mês (antes de MIN_PACE_DAYS), só o que já foi gasto: projetar com poucos
+ *   dias transforma o aluguel ou a compra do mês num gasto diário enorme;
  * - sem nada, zero.
  */
 export function estimateVariableSpending(byMonth: Map<string, number>, start: string, today: string) {
@@ -26,10 +29,10 @@ export function estimateVariableSpending(byMonth: Map<string, number>, start: st
     }
 
     if (spentThisMonth > 0) {
-        const day = Number(today.slice(8, 10));
+        const pace = projectMonthPace(spentThisMonth, Number(today.slice(8, 10)), daysInMonth(start));
         return {
-            estimate: Math.max(spentThisMonth, (spentThisMonth / Math.max(day, 1)) * daysInMonth(start)),
-            basis: 'CURRENT_MONTH_PACE' as VariableBasis,
+            estimate: pace ?? spentThisMonth,
+            basis: (pace === null ? 'CURRENT_MONTH_SO_FAR' : 'CURRENT_MONTH_PACE') as VariableBasis,
             basisMonths: 0,
             spentThisMonth,
         };

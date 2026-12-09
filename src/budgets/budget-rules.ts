@@ -1,4 +1,5 @@
 import { BudgetKind, type Prisma } from '../generated/prisma/client';
+import { projectMonthPace } from '../common/pace';
 
 const EPSILON = 0.005;
 
@@ -42,7 +43,8 @@ export function resolveBudget(budgets: BudgetRow[], categoryId: string, month: s
  * Situação de uma categoria com limite.
  * - OVER: o gasto já passou do limite;
  * - WARNING: gasto + comprometido passa do limite, ou chega a 80% dele;
- * - projeção (só no mês atual): o dia a dia segue o ritmo; fixas e previstos entram cheios.
+ * - projeção (só no mês atual, a partir de MIN_PACE_DAYS): o dia a dia segue o ritmo; fixas e
+ *   previstos entram cheios. Antes disso, null: uma compra grande no começo do mês distorce o ritmo.
  */
 export function budgetLine(
     amount: number,
@@ -58,9 +60,8 @@ export function budgetLine(
 
     let projected: number | null = null;
     if (time.isCurrent) {
-        const variable = act.spent - act.spentFixed;
-        const pace = (variable / Math.max(time.day, 1)) * time.daysInMonth;
-        projected = act.spentFixed + act.committed + Math.max(variable, pace);
+        const pace = projectMonthPace(act.spent - act.spentFixed, time.day, time.daysInMonth);
+        if (pace !== null) projected = act.spentFixed + act.committed + pace;
     }
 
     return { remaining: amount - used, percent, status, projected };
