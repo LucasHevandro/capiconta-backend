@@ -43,6 +43,7 @@ const KIND_LABEL: Record<DebtPaymentKind, string> = {
     DOWN_PAYMENT: 'Entrada do acordo',
     PAYOFF: 'Quitação',
     ADJUSTMENT: 'Ajuste de saldo',
+    PAYROLL: 'Desconto em folha',
 };
 
 @Injectable()
