@@ -230,7 +230,7 @@ describe('POST /auth/refresh', () => {
             post('/auth/refresh').set('Authorization', bearer(body.refreshToken)),
         ]);
 
-        expect(results.map((r) => r.status).sort()).toEqual([200, 401]);
+        expect(results.map((r) => r.status).sort((a, b) => a - b)).toEqual([200, 401]);
     });
 
     it('token antigo reusado depois da troca encerra a sessão inteira', async () => {
@@ -310,6 +310,42 @@ describe('Esqueci e redefinir senha', () => {
         await post('/auth/reset-password')
             .send({ token: randomBytes(32).toString('hex'), password: NEW_PASSWORD })
             .expect(400);
+    });
+});
+
+describe('Login obrigatório por padrão', () => {
+    // X3 do code review: o JwtGuard é global; só o que tem @Public() abre sem token
+    const PROTECTED = [
+        '/accounts',
+        '/auth/me',
+        '/budgets',
+        '/budgets/suggestions',
+        '/cards',
+        '/categories',
+        '/debts',
+        '/forecast',
+        '/goals',
+        '/goals/suggestions/emergency',
+        '/overview',
+        '/recurrences',
+        '/transactions',
+        '/transactions/summary',
+    ];
+
+    it.each(PROTECTED)('GET %s sem token dá 401', async (path) => {
+        await get(path).expect(401);
+    });
+
+    it('as mesmas rotas respondem com token', async () => {
+        const { body } = await registerUser();
+        for (const path of PROTECTED) {
+            const res = await get(path).set('Authorization', bearer(body.accessToken));
+            expect([path, res.status]).toEqual([path, 200]);
+        }
+    });
+
+    it('health continua aberto', async () => {
+        await get('/health').expect(200);
     });
 });
 

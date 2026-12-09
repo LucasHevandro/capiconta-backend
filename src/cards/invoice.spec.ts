@@ -1,3 +1,4 @@
+import { Prisma } from '../generated/prisma/client';
 import {
     carriedCreditCents,
     cardCycle,
@@ -5,6 +6,7 @@ import {
     dueDateForInvoice,
     invoiceMonthFor,
     invoiceMonthForAccount,
+    settleInvoice,
 } from './invoice';
 
 describe('fatura que fecha e vence no mesmo mês (fecha 3, vence 10)', () => {
@@ -109,5 +111,29 @@ describe('carriedCreditCents (R4: crédito passa para a fatura seguinte)', () =>
     it('meses sem movimento no meio não perdem o crédito', () => {
         const months = net([['2026-10', -4000], ['2027-01', 10000]]);
         expect(carriedCreditCents(months, '2027-01')).toBe(4000);
+    });
+});
+
+
+describe('settleInvoice', () => {
+    // fecha dia 3, vence dia 10: a fatura 2026-12 fecha 03/12 e vence 10/12
+    const cycle = { closingDay: 3, dueDay: 10 };
+    const D = (v: number) => new Prisma.Decimal(v);
+    const totals = (charges: number, credits = 0, paid = 0) => ({ charges: D(charges), credits: D(credits), paid: D(paid), itemsCount: 3 });
+
+    it.each([
+        ['antes de fechar', totals(500), 0, '2026-12-02', 'OPEN', '500.00'],
+        ['fechada, sem pagamento', totals(500), 0, '2026-12-05', 'CLOSED', '500.00'],
+        ['fechada, paga em parte', totals(500, 0, 200), 0, '2026-12-05', 'PARTIAL', '300.00'],
+        ['paga', totals(500, 0, 500), 0, '2026-12-05', 'PAID', '0.00'],
+        ['vencida', totals(500, 0, 200), 0, '2026-12-11', 'OVERDUE', '300.00'],
+        ['estorno abate', totals(500, 100, 400), 0, '2026-12-05', 'PAID', '0.00'],
+        ['crédito da fatura anterior abate', totals(500), 50000, '2026-12-05', 'PAID', '0.00'],
+    ])('%s', (_case, invoiceTotals, previousCreditCents, today, status, remaining) => {
+        const invoice = settleInvoice('2026-12', cycle, invoiceTotals, previousCreditCents, today);
+
+        expect(invoice.status).toBe(status);
+        expect(invoice.remaining.toFixed(2)).toBe(remaining);
+        expect(invoice).toMatchObject({ closingDate: '2026-12-03', dueDate: '2026-12-10', itemsCount: 3 });
     });
 });

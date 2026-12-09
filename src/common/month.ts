@@ -63,3 +63,16 @@ export function toDateOnly(value: string): Date {
 export function formatDateOnly(date: Date): string {
     return date.toISOString().slice(0, 10);
 }
+
+/** Meses de um AAAA-MM até outro: ("2026-12", "2027-03") → 3 */
+export function monthsBetween(from: string, to: string): number {
+    const [fy, fm] = from.split('-').map(Number);
+    const [ty, tm] = to.split('-').map(Number);
+    return ty * 12 + tm - (fy * 12 + fm);
+}
+
+/** Quantos dias tem o mês: "2028-02" → 29 */
+export function daysInMonth(month: string): number {
+    const [year, m] = month.split('-').map(Number);
+    return new Date(Date.UTC(year, m, 0)).getUTCDate();
+}

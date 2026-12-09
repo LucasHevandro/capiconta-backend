@@ -1,0 +1,82 @@
+# Confere cada push e pull request: tipos, lint, testes unitários, migrations e e2e.
+name: CI
+
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+
+# Um push novo na mesma branch cancela a verificação anterior, que ficou velha
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verificar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: capi
+          POSTGRES_PASSWORD: capi
+          POSTGRES_DB: capiconta_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U capi -d capiconta_test"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 20
+
+    env:
+      # Mesmo banco do .env.test.example; o prisma.config.ts lê esta variável
+      DATABASE_URL: postgresql://capi:capi@localhost:5432/capiconta_test?schema=public
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      # O postinstall roda o prisma generate
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Schema do Prisma válido
+        run: npx prisma validate
+
+      - name: Tipos (tsc)
+        run: npx tsc --noEmit -p tsconfig.json
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Testes unitários
+        run: npm test
+
+      - name: Aplicar migrations no banco de testes
+        run: npx prisma migrate deploy
+
+      # O banco montado só pelas migrations tem que bater com o schema.prisma.
+      # Pega campo apagado do schema sem migration (como o kind do DebtPayment) e
+      # migration esquecida. Código de saída 2 = há diferença.
+      - name: Migrations batem com o schema
+        run: npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
+
+      - name: Testes e2e
+        run: |
+          cp .env.test.example .env.test
+          npm run test:e2e
+
+      - name: Log da API nos e2e
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-server-log
+          path: e2e-server.log
+          if-no-files-found: ignore

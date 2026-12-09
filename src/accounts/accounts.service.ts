@@ -110,6 +110,21 @@ export class AccountsService {
         return account;
     }
 
+    async findUsable(
+        userId: string,
+        id: string,
+        options: { previous?: string | null; cardMessage?: string } = {},
+    ) {
+        const account = await this.findOwned(userId, id);
+        if (options.cardMessage && account.type === AccountType.CREDIT_CARD) {
+            throw new BadRequestException(options.cardMessage);
+        }
+        if (account.archived && id !== options.previous) {
+            throw new BadRequestException(`A conta "${account.name}" está arquivada.`);
+        }
+        return account;
+    }
+
     private assertNotCard(account: Account) {
         if (account.type === AccountType.CREDIT_CARD) {
             throw new BadRequestException('Cartões são editados na tela de Cartões.');

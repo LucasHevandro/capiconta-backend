@@ -175,10 +175,7 @@ export class RecurrencesService {
         }
 
         const accountId = dto.accountId ?? recurrence.accountId;
-        const account = await this.accounts.findOwned(userId, accountId);
-        if (account.archived && accountId !== recurrence.accountId) {
-            throw new BadRequestException(`A conta "${account.name}" está arquivada.`);
-        }
+        const account = await this.accounts.findUsable(userId, accountId, { previous: recurrence.accountId });
 
         const expected = (await this.expectedAmounts(userId, [recurrence])).get(id) ?? recurrence.amount;
         const today = todayDateOnly();
@@ -265,10 +262,7 @@ export class RecurrencesService {
             throw new BadRequestException('Conta fixa deve ser entrada ou saída.');
         }
 
-        const account = await this.accounts.findOwned(userId, accountId);
-        if (account.archived && previous?.accountId !== accountId) {
-            throw new BadRequestException(`A conta "${account.name}" está arquivada.`);
-        }
+        await this.accounts.findUsable(userId, accountId, { previous: previous?.accountId });
 
         const category = await this.categories.findOwned(userId, categoryId);
         const expected = type === TransactionType.INCOME ? CategoryKind.INCOME : CategoryKind.EXPENSE;

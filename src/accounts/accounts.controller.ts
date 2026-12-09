@@ -10,7 +10,6 @@ import {
     Patch,
     Post,
     Query,
-    UseGuards,
 } from '@nestjs/common';
 import {
     ApiBearerAuth,
@@ -18,7 +17,6 @@ import {
     ApiOperation,
     ApiTags,
 } from '@nestjs/swagger';
-import { JwtGuard } from '../auth/guards/jwt.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { AccountsService } from './accounts.service';
 import { CreateAccountDto } from './dto/create-account.dto';
@@ -27,7 +25,6 @@ import { ListAccountsQueryDto } from './dto/list-accounts-query.dto';
 
 @ApiTags('Contas')
 @ApiBearerAuth()
-@UseGuards(JwtGuard)
 @Controller('accounts')
 export class AccountsController {
     constructor(private accounts: AccountsService) { }

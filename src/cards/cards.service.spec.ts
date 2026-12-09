@@ -48,7 +48,7 @@ function setup() {
             // fatura de outubro paga com R$ 200 a mais: o crédito passa para novembro
             { destinationAccountId: 'cartao', invoiceMonth: '2026-10', _sum: { amount: D(1100) } },
         ]);
-    const service = new CardsService(prisma as never);
+    const service = new CardsService(prisma as never, {} as never);
     return { service, prisma };
 }
 

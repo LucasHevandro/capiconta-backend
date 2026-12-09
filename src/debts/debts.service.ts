@@ -401,11 +401,7 @@ export class DebtsService {
 
     private async resolveAccount(userId: string, accountId?: string | null) {
         if (!accountId) return null;
-        const account = await this.accounts.findOwned(userId, accountId);
-        if (account.archived) {
-            throw new BadRequestException(`A conta "${account.name}" está arquivada.`);
-        }
-        return account.id;
+        return (await this.accounts.findUsable(userId, accountId)).id;
     }
 
     /** Categoria escolhida (de saída) ou, se não vier, a categoria padrão "Dívidas". */

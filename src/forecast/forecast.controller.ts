@@ -1,13 +1,11 @@
-import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { JwtGuard } from '../auth/guards/jwt.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { ForecastService } from './forecast.service';
 import { ForecastQueryDto } from './dto/forecast-query.dto';
 
 @ApiTags('Previsão')
 @ApiBearerAuth()
-@UseGuards(JwtGuard)
 @Controller('forecast')
 export class ForecastController {
     constructor(private forecast: ForecastService) { }
