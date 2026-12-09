@@ -39,6 +39,14 @@ describe('validateEnv', () => {
         );
     });
 
+    it('chaves VAPID: as duas e o subject juntos, ou nenhuma', () => {
+        const keys = { VAPID_PUBLIC_KEY: 'pub', VAPID_PRIVATE_KEY: 'priv' };
+        expect(validateEnv({ ...valid, ...keys, VAPID_SUBJECT: 'mailto:eu@capiconta.app' })).toMatchObject(keys);
+        expect(() => validateEnv({ ...valid, VAPID_PUBLIC_KEY: 'pub' })).toThrow('vão juntas');
+        expect(() => validateEnv({ ...valid, ...keys })).toThrow('VAPID_SUBJECT é obrigatória');
+        expect(() => validateEnv({ ...valid, ...keys, VAPID_SUBJECT: 'eu@capiconta.app' })).toThrow('mailto:');
+    });
+
     it('lista todos os problemas de uma vez', () => {
         expect(() => validateEnv({})).toThrow(
             /DATABASE_URL é obrigatória[\s\S]*FRONTEND_URL é obrigatória[\s\S]*JWT_SECRET é obrigatória[\s\S]*JWT_REFRESH_SECRET é obrigatória/,

@@ -13,15 +13,16 @@ datasource db {
 // ─────────────────────────── Usuário e autenticação
 
 model User {
-  id           String   @id @default(uuid())
+  id           String    @id @default(uuid())
   name         String
-  email        String   @unique
-  passwordHash String?  @map("password_hash") // null quando entrou só com Google
-  googleId     String?  @unique @map("google_id")
-  avatarUrl    String?  @map("avatar_url")
-  salaryDay    Int?     @map("salary_day") // dia que começa o "mês financeiro" (1–28)
-  createdAt    DateTime @default(now()) @map("created_at")
-  updatedAt    DateTime @updatedAt @map("updated_at")
+  email        String    @unique
+  passwordHash String?   @map("password_hash") // null quando entrou só com Google
+  googleId     String?   @unique @map("google_id")
+  avatarUrl    String?   @map("avatar_url")
+  salaryDay    Int?      @map("salary_day") // dia que começa o "mês financeiro" (1–28)
+  remindedOn   DateTime? @map("reminded_on") @db.Date // último dia em que o lembrete diário foi enviado
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
 
   accounts            Account[]
   categories          Category[]
@@ -32,8 +33,25 @@ model User {
   goals               Goal[]
   passwordResetTokens PasswordResetToken[]
   refreshTokens       RefreshToken[]
+  pushSubscriptions   PushSubscription[]
 
   @@map("users")
+}
+
+/// Aparelho que recebe os lembretes (PushSubscription do navegador)
+model PushSubscription {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  userAgent String?  @map("user_agent")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("push_subscriptions")
 }
 
 model PasswordResetToken {
