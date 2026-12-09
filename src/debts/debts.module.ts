@@ -11,6 +11,6 @@ import { PayoffPlanService } from './payoff-plan.service';
   imports: [AccountsModule, CategoriesModule],
   controllers: [DebtsController, DebtPaymentsController],
   providers: [DebtsService, DebtPaymentsService, PayoffPlanService],
-  exports: [DebtsService, PayoffPlanService],
+  exports: [DebtsService, DebtPaymentsService, PayoffPlanService],
 })
 export class DebtsModule { }

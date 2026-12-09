@@ -43,6 +43,7 @@ const KIND_LABEL: Record<DebtPaymentKind, string> = {
     DOWN_PAYMENT: 'Entrada do acordo',
     PAYOFF: 'Quitação',
     ADJUSTMENT: 'Ajuste de saldo',
+    PAYROLL: 'Desconto em folha',
 };
 
 @Injectable()
@@ -173,26 +174,14 @@ export class DebtPaymentsService {
                 'Só dá para estornar o pagamento mais recente. Estorne os posteriores primeiro.',
             );
         }
-
-        const balanceBefore = latest.balanceAfter.plus(latest.principal);
-        const incrementRemaining =
-            latest.kind === DebtPaymentKind.REGULAR &&
-            debt.totalInstallments !== null &&
-            debt.remainingInstallments !== null &&
-            debt.remainingInstallments < debt.totalInstallments;
+        if (latest.kind === DebtPaymentKind.PAYROLL) {
+            throw new ConflictException(
+                'Esta parcela foi descontada no holerite. Para desfazer, desfaça o recebimento do salário em Contas fixas.',
+            );
+        }
 
         await this.prisma.$transaction(async (tx) => {
-            // Mesma trava do registro: dois estornos ao mesmo tempo não restauram o saldo duas vezes
-            const locked = await tx.debt.updateMany({
-                where: { id: debtId, updatedAt: debt.updatedAt },
-                data: {
-                    currentBalance: balanceBefore,
-                    status: DebtStatus.ACTIVE,
-                    paidOffAt: null,
-                    ...(incrementRemaining && { remainingInstallments: { increment: 1 } }),
-                },
-            });
-            if (locked.count === 0) throw new ConflictException(CHANGED_MESSAGE);
+            await this.restoreBefore(tx, debt, latest);
 
             if (latest.transactionId) {
                 // Apagar o lançamento apaga o pagamento (cascade) e libera a parcela do cronograma (SetNull)
@@ -204,6 +193,123 @@ export class DebtPaymentsService {
         });
 
         return this.debts.findOne(userId, debtId);
+    }
+
+    // ─── Desconto em folha (salário com holerite) ────────────────────────────
+    /**
+     * Registra a parcela descontada no holerite, dentro da transação de quem recebe o
+     * salário. Mesmo cálculo da parcela comum (juros do mês, abate o resto), mas sem
+     * lançamento: o dinheiro não passa pela conta. Devolve o id do pagamento.
+     */
+    async registerPayroll(
+        tx: Prisma.TransactionClient,
+        userId: string,
+        debtId: string,
+        amount: Prisma.Decimal,
+        date: Date,
+    ) {
+        const debt = await this.debts.findOwned(userId, debtId);
+        if (debt.status !== DebtStatus.ACTIVE) {
+            throw new BadRequestException(
+                `A dívida "${debt.name}" não está ativa. Tire o desconto dela do holerite antes de receber.`,
+            );
+        }
+
+        // Última parcela: se o desconto cobre saldo e juros, quita
+        const paysAll = amount.gte(debt.currentBalance.plus(this.debts.monthlyInterest(debt)));
+        const calc = this.calculate(
+            debt,
+            paysAll ? DebtPaymentKind.PAYOFF : DebtPaymentKind.REGULAR,
+            amount.toNumber(),
+        );
+        const paysOff = calc.balanceAfter.lte(0);
+        const decrementRemaining = (debt.remainingInstallments ?? 0) > 0;
+
+        const locked = await tx.debt.updateMany({
+            where: { id: debtId, updatedAt: debt.updatedAt },
+            data: {
+                currentBalance: calc.balanceAfter,
+                ...(paysOff && { status: DebtStatus.PAID_OFF, paidOffAt: new Date() }),
+                ...(decrementRemaining && { remainingInstallments: { decrement: 1 } }),
+            },
+        });
+        if (locked.count === 0) throw new ConflictException(CHANGED_MESSAGE);
+
+        const payment = await tx.debtPayment.create({
+            data: {
+                debtId,
+                kind: DebtPaymentKind.PAYROLL,
+                amount: calc.amount,
+                interest: calc.interest,
+                principal: calc.principal,
+                balanceAfter: calc.balanceAfter,
+                paidAt: date,
+            },
+        });
+
+        if (calc.scheduleItemId) {
+            await tx.debtInstallment.update({
+                where: { id: calc.scheduleItemId },
+                data: { paymentId: payment.id },
+            });
+        }
+
+        return payment.id;
+    }
+
+    /**
+     * Desfaz a parcela descontada no holerite, quando o recebimento do salário é desfeito.
+     * Só o pagamento mais recente da dívida volta, como no estorno comum.
+     */
+    async reversePayroll(tx: Prisma.TransactionClient, userId: string, paymentId: string) {
+        const payment = await tx.debtPayment.findUnique({ where: { id: paymentId } });
+        if (!payment) return; // já não existe: nada a devolver
+
+        const debt = await this.debts.findOwned(userId, payment.debtId);
+        if (debt.status === DebtStatus.RENEGOTIATED) {
+            throw new ConflictException(
+                `A dívida "${debt.name}" foi renegociada: a parcela descontada neste holerite ficou no histórico dela.`,
+            );
+        }
+
+        const latest = await tx.debtPayment.findFirst({
+            where: { debtId: debt.id },
+            orderBy: { createdAt: 'desc' },
+        });
+        if (!latest || latest.id !== paymentId) {
+            throw new ConflictException(
+                `A dívida "${debt.name}" tem pagamentos depois deste holerite. Estorne-os em Dívidas antes de desfazer o recebimento.`,
+            );
+        }
+
+        await this.restoreBefore(tx, debt, payment);
+        await tx.debtPayment.delete({ where: { id: paymentId } });
+    }
+
+    /** Volta a dívida para o estado de antes do pagamento (saldo, situação e parcelas restantes). */
+    private async restoreBefore(
+        tx: Prisma.TransactionClient,
+        debt: DebtWithRelations,
+        payment: { kind: DebtPaymentKind; balanceAfter: Prisma.Decimal; principal: Prisma.Decimal },
+    ) {
+        const balanceBefore = payment.balanceAfter.plus(payment.principal);
+        const incrementRemaining =
+            (payment.kind === DebtPaymentKind.REGULAR || payment.kind === DebtPaymentKind.PAYROLL) &&
+            debt.totalInstallments !== null &&
+            debt.remainingInstallments !== null &&
+            debt.remainingInstallments < debt.totalInstallments;
+
+        // Mesma trava do registro: dois estornos ao mesmo tempo não restauram o saldo duas vezes
+        const locked = await tx.debt.updateMany({
+            where: { id: debt.id, updatedAt: debt.updatedAt },
+            data: {
+                currentBalance: balanceBefore,
+                status: DebtStatus.ACTIVE,
+                paidOffAt: null,
+                ...(incrementRemaining && { remainingInstallments: { increment: 1 } }),
+            },
+        });
+        if (locked.count === 0) throw new ConflictException(CHANGED_MESSAGE);
     }
 
     // ─── Renegociar ─────────────────────────────────────────────────────────

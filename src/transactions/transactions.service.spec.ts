@@ -30,6 +30,8 @@ const current = {
     destinationAccount: null,
     category: { id: 'cat', name: 'Mercado', kind: 'EXPENSE', color: null },
     debtPayment: null,
+    goalContribution: null,
+    payslipLines: [],
     createdAt: new Date(),
 };
 
@@ -116,5 +118,37 @@ describe('lançamentos de outras telas não mudam em Lançamentos', () => {
         const result = await service.findOne('u1', 'compra');
 
         expect(result.isGoalContribution).toBe(true);
+    });
+
+    // Salário com holerite: o valor é o líquido das linhas e pode ter pago um consignado
+    const salary = {
+        ...current,
+        type: 'INCOME',
+        recurrenceId: 'salario',
+        referenceMonth: '2026-12',
+        payslipLines: [
+            { id: 'l1', kind: 'EARNING', name: 'Salário base', amount: { toNumber: () => 6000, toFixed: () => '6000.00' }, debtPaymentId: null },
+            { id: 'l2', kind: 'DEDUCTION', name: 'Consignado', amount: { toNumber: () => 380, toFixed: () => '380.00' }, debtPaymentId: 'p1' },
+        ],
+    };
+
+    it('salário com holerite não pode ser editado nem excluído aqui', async () => {
+        const { service, prisma } = setup();
+        prisma.transaction.findFirst.mockResolvedValue(salary);
+
+        await expect(service.update('u1', 'compra', sameForm)).rejects.toThrow('líquido de um holerite');
+        await expect(service.remove('u1', 'compra')).rejects.toThrow('líquido de um holerite');
+        expect(prisma.transaction.update).not.toHaveBeenCalled();
+        expect(prisma.transaction.delete).not.toHaveBeenCalled();
+    });
+
+    it('a resposta traz o holerite com os totais', async () => {
+        const { service, prisma } = setup();
+        prisma.transaction.findFirst.mockResolvedValue(salary);
+
+        const result = await service.findOne('u1', 'compra');
+
+        expect(result.payslip).toMatchObject({ gross: '6000.00', deductions: '380.00', net: '5620.00' });
+        expect(result.payslip?.lines[1]).toMatchObject({ name: 'Consignado', paysDebt: true });
     });
 });

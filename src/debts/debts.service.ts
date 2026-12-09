@@ -11,6 +11,7 @@ import {
     CategoryKind,
     DebtPaymentKind,
     DebtStatus,
+    RecurrenceKind,
     Prisma,
 } from '../generated/prisma/client';
 import {
@@ -48,6 +49,11 @@ export const DEBT_INCLUDE = {
             paidAt: true,
             transactionId: true,
         },
+    },
+    // Consignado: o holerite (conta fixa ativa) que desconta a parcela em folha
+    payrollItems: {
+        where: { recurrence: { active: true, kind: RecurrenceKind.PAYSLIP } },
+        select: { recurrence: { select: { id: true, description: true } } },
     },
 } satisfies Prisma.DebtInclude;
 
@@ -322,6 +328,14 @@ export class DebtsService {
         return { date, amount: debt.installmentAmount.toFixed(2), number };
     }
 
+    /**
+     * Holerite que desconta a parcela em folha, se houver. A parcela dessa dívida já
+     * sai do salário: não é conta a pagar nem saída à parte na previsão.
+     */
+    payrollOf(debt: Pick<DebtWithRelations, 'payrollItems'>) {
+        return debt.payrollItems[0]?.recurrence ?? null;
+    }
+
     private toResponse(debt: DebtWithRelations, detailed = false) {
         const interest = this.monthlyInterest(debt);
         const next = this.nextDue(debt);
@@ -369,6 +383,8 @@ export class DebtsService {
             hasSchedule: debt.installments.length > 0,
             paymentsCount: debt.payments.length,
             lastPaymentAt: lastPaid ? formatDateOnly(lastPaid.paidAt) : null,
+            /** Descontada em folha: o holerite que paga a parcela ({ id, description }) */
+            payroll: this.payrollOf(debt),
         };
 
         if (!detailed) return base;

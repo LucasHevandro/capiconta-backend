@@ -19,7 +19,7 @@ model User {
   passwordHash String?  @map("password_hash") // null quando entrou só com Google
   googleId     String?  @unique @map("google_id")
   avatarUrl    String?  @map("avatar_url")
-  salaryDay    Int?     @map("salary_day")    // dia que começa o "mês financeiro" (1–28)
+  salaryDay    Int?     @map("salary_day") // dia que começa o "mês financeiro" (1–28)
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")
 
@@ -55,7 +55,7 @@ model RefreshToken {
   userId    String    @map("user_id")
   tokenHash String    @unique @map("token_hash")
   familyId  String    @map("family_id") // sessão: todos os tokens renovados a partir do mesmo login
-  usedAt    DateTime? @map("used_at")   // já trocado por um novo; reusar depois disso = token vazado
+  usedAt    DateTime? @map("used_at") // já trocado por um novo; reusar depois disso = token vazado
   expiresAt DateTime  @map("expires_at")
   createdAt DateTime  @default(now()) @map("created_at")
 
@@ -69,10 +69,10 @@ model RefreshToken {
 // ─────────────────────────── Contas, cartões e categorias
 
 enum AccountType {
-  CHECKING    // conta corrente
-  SAVINGS     // poupança
-  CASH        // dinheiro / carteira
-  WALLET      // conta digital, vale etc.
+  CHECKING // conta corrente
+  SAVINGS // poupança
+  CASH // dinheiro / carteira
+  WALLET // conta digital, vale etc.
   CREDIT_CARD // cartão de crédito: saldo negativo = quanto se deve
 }
 
@@ -86,10 +86,10 @@ model Account {
 
   // Só cartão de crédito
   creditLimit      Decimal? @map("credit_limit") @db.Decimal(14, 2)
-  closingDay       Int?     @map("closing_day")        // dia em que a fatura fecha (1–31)
-  dueDay           Int?     @map("due_day")            // dia em que a fatura vence (1–31)
+  closingDay       Int?     @map("closing_day") // dia em que a fatura fecha (1–31)
+  dueDay           Int?     @map("due_day") // dia em que a fatura vence (1–31)
   paymentAccountId String?  @map("payment_account_id") // conta que costuma pagar a fatura
-  color            String?                             // hex, para identificar o cartão
+  color            String? // hex, para identificar o cartão
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -117,7 +117,7 @@ model Category {
   userId    String       @map("user_id")
   name      String
   kind      CategoryKind
-  color     String?      // hex, para os gráficos
+  color     String? // hex, para os gráficos
   icon      String?
   archived  Boolean      @default(false)
   createdAt DateTime     @default(now()) @map("created_at")
@@ -147,12 +147,12 @@ model Transaction {
   amount      Decimal         @db.Decimal(14, 2) // sempre positivo; o tipo diz o sinal
   description String
   date        DateTime        @db.Date
-  paid        Boolean         @default(true)     // false = previsto, ainda não aconteceu
+  paid        Boolean         @default(true) // false = previsto, ainda não aconteceu
   notes       String?
 
   accountId            String  @map("account_id")
   destinationAccountId String? @map("destination_account_id") // só TRANSFER
-  categoryId           String? @map("category_id")            // null em TRANSFER
+  categoryId           String? @map("category_id") // null em TRANSFER
 
   recurrenceId   String? @map("recurrence_id")
   referenceMonth String? @map("reference_month") // "2026-12": de qual mês da recorrência
@@ -169,13 +169,14 @@ model Transaction {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  user               User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  account            Account      @relation("TransactionAccount", fields: [accountId], references: [id])
-  destinationAccount Account?     @relation("TransactionDestination", fields: [destinationAccountId], references: [id])
-  category           Category?    @relation(fields: [categoryId], references: [id])
-  recurrence         Recurrence?  @relation(fields: [recurrenceId], references: [id], onDelete: SetNull)
+  user               User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account            Account           @relation("TransactionAccount", fields: [accountId], references: [id])
+  destinationAccount Account?          @relation("TransactionDestination", fields: [destinationAccountId], references: [id])
+  category           Category?         @relation(fields: [categoryId], references: [id])
+  recurrence         Recurrence?       @relation(fields: [recurrenceId], references: [id], onDelete: SetNull)
   debtPayment        DebtPayment?
   goalContribution   GoalContribution?
+  payslipLines       PayslipLine[]
 
   @@unique([recurrenceId, referenceMonth]) // não lança a mesma conta fixa duas vezes no mês
   @@index([userId, date])
@@ -189,13 +190,19 @@ model Transaction {
 
 // ─────────────────────────── Contas fixas e recorrentes
 
+enum RecurrenceKind {
+  SIMPLE // conta fixa comum: um valor por mês
+  PAYSLIP // salário com holerite: proventos e descontos; o lançamento é o líquido
+}
+
 model Recurrence {
   id          String          @id @default(uuid())
   userId      String          @map("user_id")
   type        TransactionType // INCOME ou EXPENSE
   description String
   amount      Decimal         @db.Decimal(14, 2)
-  variable    Boolean         @default(false)      // valor varia (energia): previsão usa média
+  variable    Boolean         @default(false) // valor varia (energia): previsão usa média
+  kind        RecurrenceKind  @default(SIMPLE) // PAYSLIP: amount = líquido esperado ao salvar
   dayOfMonth  Int             @map("day_of_month") // 1–31; meses curtos caem no último dia
   startDate   DateTime        @map("start_date") @db.Date
   endDate     DateTime?       @map("end_date") @db.Date
@@ -205,20 +212,75 @@ model Recurrence {
   createdAt   DateTime        @default(now()) @map("created_at")
   updatedAt   DateTime        @updatedAt @map("updated_at")
 
-  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
-  account      Account       @relation(fields: [accountId], references: [id])
-  category     Category?     @relation(fields: [categoryId], references: [id])
+  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account      Account          @relation(fields: [accountId], references: [id])
+  category     Category?        @relation(fields: [categoryId], references: [id])
   transactions Transaction[]
+  items        RecurrenceItem[]
 
   @@index([userId])
   @@map("recurrences")
+}
+
+// ─────────────────────────── Holerite (salário com proventos e descontos)
+
+enum PayslipItemKind {
+  EARNING // provento: salário base, horas extras
+  DEDUCTION // desconto: INSS, IRRF, plano de saúde, consignado
+}
+
+enum PayslipItemMode {
+  FIXED // mesmo valor todo mês
+  PERCENT // % dos proventos fixos (vale-transporte)
+  VARIABLE // informado no mês; a previsão usa a média dos últimos holerites
+}
+
+/// Composição do salário: o que se repete todo mês
+model RecurrenceItem {
+  id           String          @id @default(uuid())
+  recurrenceId String          @map("recurrence_id")
+  kind         PayslipItemKind
+  mode         PayslipItemMode
+  name         String
+  amount       Decimal?        @db.Decimal(14, 2) // FIXED: o valor; VARIABLE: estimativa até haver holerites
+  percent      Decimal?        @db.Decimal(7, 4) // PERCENT: 0.0600 = 6% dos proventos fixos
+  debtId       String?         @map("debt_id") // desconto em folha que paga esta dívida (consignado)
+  sortOrder    Int             @default(0) @map("sort_order")
+
+  recurrence Recurrence    @relation(fields: [recurrenceId], references: [id], onDelete: Cascade)
+  debt       Debt?         @relation(fields: [debtId], references: [id], onDelete: SetNull)
+  lines      PayslipLine[]
+
+  @@index([recurrenceId])
+  @@index([debtId])
+  @@map("recurrence_items")
+}
+
+/// O holerite de um mês: os valores que vieram de fato, ligados ao lançamento do líquido
+model PayslipLine {
+  id               String          @id @default(uuid())
+  transactionId    String          @map("transaction_id")
+  recurrenceItemId String?         @map("recurrence_item_id") // para a média dos variáveis
+  kind             PayslipItemKind
+  name             String // copiado do item: renomear não muda o passado
+  amount           Decimal         @db.Decimal(14, 2)
+  sortOrder        Int             @default(0) @map("sort_order")
+  debtPaymentId    String?         @unique @map("debt_payment_id") // consignado: o pagamento que este desconto gerou
+
+  transaction    Transaction     @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  recurrenceItem RecurrenceItem? @relation(fields: [recurrenceItemId], references: [id], onDelete: SetNull)
+  debtPayment    DebtPayment?    @relation(fields: [debtPaymentId], references: [id], onDelete: SetNull)
+
+  @@index([transactionId])
+  @@index([recurrenceItemId])
+  @@map("payslip_lines")
 }
 
 // ─────────────────────────── Orçamento
 
 enum BudgetKind {
   DEFAULT // vale deste mês em diante, até outro DEFAULT
-  MONTH   // ajuste só deste mês
+  MONTH // ajuste só deste mês
 }
 
 /// Limite de gasto por categoria de saída. amount null = sem limite (a partir deste mês, ou só neste mês).
@@ -227,7 +289,7 @@ model Budget {
   userId     String     @map("user_id")
   categoryId String     @map("category_id")
   kind       BudgetKind
-  month      String     // "AAAA-MM": início (DEFAULT) ou o mês ajustado (MONTH)
+  month      String // "AAAA-MM": início (DEFAULT) ou o mês ajustado (MONTH)
   amount     Decimal?   @db.Decimal(14, 2)
   createdAt  DateTime   @default(now()) @map("created_at")
   updatedAt  DateTime   @updatedAt @map("updated_at")
@@ -271,7 +333,7 @@ model Goal {
 }
 
 enum GoalContributionKind {
-  DEPOSIT  // guardar
+  DEPOSIT // guardar
   WITHDRAW // retirar
 }
 
@@ -296,11 +358,11 @@ model GoalContribution {
 // ─────────────────────────── Dívidas
 
 enum DebtKind {
-  CREDIT_CARD   // rotativo / fatura em atraso
+  CREDIT_CARD // rotativo / fatura em atraso
   PERSONAL_LOAN // empréstimo pessoal
-  PAYROLL_LOAN  // consignado
-  FINANCING     // financiamento (carro, imóvel)
-  OVERDRAFT     // cheque especial
+  PAYROLL_LOAN // consignado
+  FINANCING // financiamento (carro, imóvel)
+  OVERDRAFT // cheque especial
   OTHER
 }
 
@@ -311,11 +373,12 @@ enum DebtStatus {
 }
 
 enum DebtPaymentKind {
-  REGULAR      // parcela do mês
-  EXTRA        // amortização além da parcela
+  REGULAR // parcela do mês
+  EXTRA // amortização além da parcela
   DOWN_PAYMENT // entrada de acordo/renegociação
-  PAYOFF       // quitação total
-  ADJUSTMENT   // ajuste de saldo pelo extrato (sem dinheiro, sem lançamento)
+  PAYOFF // quitação total
+  ADJUSTMENT // ajuste de saldo pelo extrato (sem dinheiro, sem lançamento)
+  PAYROLL // descontado em folha (consignado): sem lançamento, ligado ao holerite
 }
 
 model Debt {
@@ -323,21 +386,21 @@ model Debt {
   userId                String     @map("user_id")
   name                  String
   kind                  DebtKind
-  creditor              String?                                                   // banco / financeira
+  creditor              String? // banco / financeira
   status                DebtStatus @default(ACTIVE)
   originalAmount        Decimal?   @map("original_amount") @db.Decimal(14, 2)
-  currentBalance        Decimal    @map("current_balance") @db.Decimal(14, 2)    // atualizado a cada pagamento
-  monthlyRate           Decimal    @map("monthly_rate") @db.Decimal(7, 4)         // 0.0450 = 4,5% a.m.; editável se a taxa mudar
-  installmentAmount     Decimal    @map("installment_amount") @db.Decimal(14, 2)  // parcela fixa ou mínimo (sem cronograma)
+  currentBalance        Decimal    @map("current_balance") @db.Decimal(14, 2) // atualizado a cada pagamento
+  monthlyRate           Decimal    @map("monthly_rate") @db.Decimal(7, 4) // 0.0450 = 4,5% a.m.; editável se a taxa mudar
+  installmentAmount     Decimal    @map("installment_amount") @db.Decimal(14, 2) // parcela fixa ou mínimo (sem cronograma)
   totalInstallments     Int?       @map("total_installments")
   remainingInstallments Int?       @map("remaining_installments")
   dueDay                Int        @map("due_day")
   startDate             DateTime?  @map("start_date") @db.Date
-  firstDueDate          DateTime?  @map("first_due_date") @db.Date                // carência: nada vence antes desta data
+  firstDueDate          DateTime?  @map("first_due_date") @db.Date // carência: nada vence antes desta data
   paidOffAt             DateTime?  @map("paid_off_at")
-  notes                 String?                                                   // nº do contrato, condições do acordo…
+  notes                 String? // nº do contrato, condições do acordo…
 
-  accountId  String? @map("account_id")  // conta padrão para pagar
+  accountId  String? @map("account_id") // conta padrão para pagar
   categoryId String? @map("category_id") // categoria dos lançamentos de pagamento
 
   renegotiatedFromId String? @unique @map("renegotiated_from_id") // dívida antiga que virou esta
@@ -352,6 +415,7 @@ model Debt {
   renegotiatedInto Debt?             @relation("DebtRenegotiation")
   payments         DebtPayment[]
   installments     DebtInstallment[]
+  payrollItems     RecurrenceItem[] // descontos em folha que pagam esta dívida
 
   @@index([userId, status])
   @@map("debts")
@@ -377,11 +441,11 @@ model DebtInstallment {
 model DebtPayment {
   id            String          @id @default(uuid())
   debtId        String          @map("debt_id")
-  transactionId String?         @unique @map("transaction_id") // o lançamento de saída que pagou (null no ajuste)
+  transactionId String?         @unique @map("transaction_id") // o lançamento de saída que pagou (null no ajuste e no desconto em folha)
   kind          DebtPaymentKind @default(REGULAR)
   amount        Decimal         @db.Decimal(14, 2)
-  interest      Decimal         @db.Decimal(14, 2)              // parte que foi juros
-  principal     Decimal         @db.Decimal(14, 2)              // parte que abateu o saldo (pode ser negativa)
+  interest      Decimal         @db.Decimal(14, 2) // parte que foi juros
+  principal     Decimal         @db.Decimal(14, 2) // parte que abateu o saldo (pode ser negativa)
   balanceAfter  Decimal         @map("balance_after") @db.Decimal(14, 2)
   paidAt        DateTime        @map("paid_at") @db.Date
   createdAt     DateTime        @default(now()) @map("created_at")
@@ -389,6 +453,7 @@ model DebtPayment {
   debt        Debt             @relation(fields: [debtId], references: [id], onDelete: Cascade)
   transaction Transaction?     @relation(fields: [transactionId], references: [id], onDelete: Cascade)
   installment DebtInstallment?
+  payslipLine PayslipLine?
 
   @@index([debtId, paidAt])
   @@map("debt_payments")

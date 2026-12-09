@@ -1,6 +1,10 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import {
+    ArrayMaxSize,
+    IsArray,
     IsBoolean,
+    IsEnum,
     IsIn,
     IsInt,
     IsNumber,
@@ -13,10 +17,13 @@ import {
     MaxLength,
     Min,
     MinLength,
+    ValidateIf,
+    ValidateNested,
 } from 'class-validator';
-import { TransactionType } from '../../generated/prisma/client';
+import { RecurrenceKind, TransactionType } from '../../generated/prisma/client';
 import { DATE_REGEX } from '../../common/month';
 import { IsOptionalNotNull } from '../../common/validators/is-optional-not-null';
+import { RecurrenceItemDto } from './recurrence-item.dto';
 
 export class CreateRecurrenceDto {
     @ApiProperty({ enum: [TransactionType.INCOME, TransactionType.EXPENSE] })
@@ -25,17 +32,30 @@ export class CreateRecurrenceDto {
     })
     type: TransactionType;
 
+    @ApiPropertyOptional({
+        enum: RecurrenceKind,
+        default: RecurrenceKind.SIMPLE,
+        description: 'PAYSLIP: salário com holerite (só entrada). Não muda depois de criada.',
+    })
+    @IsOptionalNotNull()
+    @IsEnum(RecurrenceKind, { message: 'kind deve ser SIMPLE ou PAYSLIP' })
+    kind?: RecurrenceKind;
+
     @ApiProperty({ example: 'Aluguel' })
     @IsString()
     @MinLength(1)
     @MaxLength(120)
     description: string;
 
-    @ApiProperty({ example: 1500, description: 'Valor esperado por mês' })
+    @ApiPropertyOptional({
+        example: 1500,
+        description: 'Valor esperado por mês. Obrigatório na conta comum; no holerite é calculado pelos itens.',
+    })
+    @ValidateIf((o: CreateRecurrenceDto) => o.kind !== RecurrenceKind.PAYSLIP || o.amount !== undefined)
     @IsNumber({ maxDecimalPlaces: 2 })
     @IsPositive()
     @Max(999_999_999)
-    amount: number;
+    amount?: number;
 
     @ApiPropertyOptional({
         default: false,
@@ -68,4 +88,15 @@ export class CreateRecurrenceDto {
     @ApiProperty()
     @IsUUID()
     categoryId: string;
+
+    @ApiPropertyOptional({
+        type: [RecurrenceItemDto],
+        description: 'Holerite: proventos e descontos, na ordem de exibição. Ao editar, substitui a lista.',
+    })
+    @IsOptional()
+    @IsArray()
+    @ArrayMaxSize(40)
+    @ValidateNested({ each: true })
+    @Type(() => RecurrenceItemDto)
+    items?: RecurrenceItemDto[];
 }
