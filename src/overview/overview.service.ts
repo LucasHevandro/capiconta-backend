@@ -123,6 +123,8 @@ export class OverviewService {
         }
 
         for (const debt of debts) {
+            // Consignado: a parcela já sai do salário (entra no líquido esperado)
+            if (this.debts.payrollOf(debt)) continue;
             const next = this.debts.nextDue(debt);
             if (!next || next.date > horizon) continue;
             result.push({

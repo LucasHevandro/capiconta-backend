@@ -22,6 +22,8 @@ export interface SimDebt {
     schedule: Map<string, number> | null;
     /** Primeiro mês em que há parcela a pagar */
     startMonth: string;
+    /** Descontada em folha (consignado): a parcela sai do salário, não da conta */
+    payroll?: boolean;
 }
 
 export interface SimulationResult {

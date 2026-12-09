@@ -14,6 +14,7 @@ import {
 } from '../common/month';
 import { formatMoney } from '../common/money';
 import { estimateVariableSpending, type VariableBasis } from './variable-spending';
+import { cashDebtPayments } from './debt-cash';
 import type { ForecastQueryDto } from './dto/forecast-query.dto';
 
 type OutstandingInvoice = Awaited<ReturnType<CardsService['outstandingInvoices']>>[number];
@@ -95,10 +96,8 @@ export class ForecastService {
 
             const plan = planned.get(month) ?? { income: 0, expense: 0, items: [] as { description: string; type: TransactionType; amount: number; date: string }[] };
 
-            const debtPayments = [...(simulation.paymentsByMonth.get(month)?.values() ?? [])].reduce(
-                (sum, v) => sum + v,
-                0,
-            );
+            // Consignado: a parcela já está no líquido do salário (só o extra sai da conta)
+            const debtPayments = cashDebtPayments(simulation.paymentsByMonth.get(month), simDebts, month);
 
             const monthInvoices = invoicesByMonth.get(month) ?? [];
             const cardInvoices = monthInvoices.reduce((sum, i) => sum + i.remaining, 0);

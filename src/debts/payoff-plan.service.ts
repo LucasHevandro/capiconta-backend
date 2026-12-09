@@ -50,6 +50,7 @@ export class PayoffPlanService {
                     installment: d.installmentAmount.toNumber(),
                     schedule,
                     startMonth: next?.date.slice(0, 7) ?? currentMonth(),
+                    payroll: this.debts.payrollOf(d) !== null,
                 };
             });
     }

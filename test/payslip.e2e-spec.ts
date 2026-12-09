@@ -47,7 +47,7 @@ async function newSession(): Promise<Session> {
     return s;
 }
 
-async function newConsignado(s: Session) {
+async function newConsignado(s: Session, dueDay = 5) {
     const res = await api(s)
         .post('/debts')
         .send({
@@ -56,7 +56,7 @@ async function newConsignado(s: Session) {
             currentBalance: 10000,
             monthlyRate: 1,
             installmentAmount: 380,
-            dueDay: 5,
+            dueDay,
             totalInstallments: 36,
             remainingInstallments: 29,
             accountId: s.accountId,
@@ -220,5 +220,32 @@ describe('salário com holerite', () => {
 
         const debt = await api(s).get(`/debts/${debtId}`).expect(200);
         expect(debt.body.payments).toHaveLength(1);
+    });
+});
+
+describe('consignado descontado em folha', () => {
+    it('sai das próximas contas e da previsão, porque a parcela já está no líquido', async () => {
+        const s = await newSession();
+        // vence daqui a 3 dias: dentro dos 15 dias das próximas contas
+        const dueDay = new Date(Date.now() + 3 * 86_400_000).getUTCDate();
+        const debtId = await newConsignado(s, Math.min(dueDay, 28));
+
+        // Antes do holerite: é uma conta a pagar e uma saída na previsão
+        const before = await api(s).get('/overview').expect(200);
+        expect(before.body.upcoming.items.some((i: { refId: string }) => i.refId === debtId)).toBe(true);
+        const forecastBefore = await api(s).get('/forecast?months=3').expect(200);
+        expect(Number(forecastBefore.body.items[1].debtPayments)).toBeGreaterThan(0);
+
+        await newSalary(s, debtId);
+
+        const debt = await api(s).get(`/debts/${debtId}`).expect(200);
+        expect(debt.body.payroll).toMatchObject({ description: 'Salário' });
+
+        const after = await api(s).get('/overview').expect(200);
+        expect(after.body.upcoming.items.some((i: { refId: string }) => i.refId === debtId)).toBe(false);
+        const forecastAfter = await api(s).get('/forecast?months=3').expect(200);
+        expect(forecastAfter.body.items[1].debtPayments).toBe('0.00');
+        // e o salário entra com o líquido (já sem a parcela)
+        expect(forecastAfter.body.items[1].fixedIncome).toBe('4618.49');
     });
 });
