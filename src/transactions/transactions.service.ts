@@ -27,9 +27,30 @@ import { CreateTransactionDto } from './dto/create-transaction.dto';
 import { UpdateTransactionDto } from './dto/update-transaction.dto';
 import { ListTransactionsQueryDto } from './dto/list-transactions-query.dto';
 import type { TransactionScope } from './dto/transaction-scope-query.dto';
-import { toCents } from '../common/money';
+import { formatMoney, toCents } from '../common/money';
+import { payslipTotals } from '../recurrences/payslip';
 
 const ZERO = new Prisma.Decimal(0);
+
+/** Holerite do lançamento (salário): linhas e totais. null nos demais. */
+function payslipResponse(
+    lines: { id: string; kind: 'EARNING' | 'DEDUCTION'; name: string; amount: Prisma.Decimal; debtPaymentId: string | null }[],
+) {
+    if (lines.length === 0) return null;
+    const totals = payslipTotals(lines.map((l) => ({ kind: l.kind, amount: l.amount.toNumber() })));
+    return {
+        gross: formatMoney(totals.gross),
+        deductions: formatMoney(totals.deductions),
+        net: formatMoney(totals.net),
+        lines: lines.map((l) => ({
+            id: l.id,
+            kind: l.kind,
+            name: l.name,
+            amount: l.amount.toFixed(2),
+            paysDebt: l.debtPaymentId !== null,
+        })),
+    };
+}
 
 const TRANSACTION_INCLUDE = {
     account: { select: { id: true, name: true, type: true } },
@@ -37,6 +58,10 @@ const TRANSACTION_INCLUDE = {
     category: { select: { id: true, name: true, kind: true, color: true } },
     debtPayment: { select: { id: true } },
     goalContribution: { select: { id: true } },
+    payslipLines: {
+        orderBy: { sortOrder: 'asc' },
+        select: { id: true, kind: true, name: true, amount: true, debtPaymentId: true },
+    },
 } satisfies Prisma.TransactionInclude;
 
 type TransactionWithRelations = Prisma.TransactionGetPayload<{
@@ -335,7 +360,8 @@ export class TransactionsService {
     /**
      * Lançamentos gerados por outra tela só mudam por ela:
      * - pagamento de dívida mexe no saldo da dívida;
-     * - aporte/retirada de meta é o valor guardado na meta (excluir aqui apagaria o aporte junto).
+     * - aporte/retirada de meta é o valor guardado na meta (excluir aqui apagaria o aporte junto);
+     * - salário com holerite: o valor é o líquido das linhas (e pode ter pago um consignado).
      */
     private assertEditable(transaction: TransactionWithRelations) {
         if (transaction.debtPayment) {
@@ -346,6 +372,11 @@ export class TransactionsService {
         if (transaction.goalContribution) {
             throw new ConflictException(
                 'Este lançamento é um aporte ou retirada de meta. Para desfazer, use o histórico da meta em Metas.',
+            );
+        }
+        if (transaction.payslipLines.length > 0) {
+            throw new ConflictException(
+                'Este lançamento é o líquido de um holerite. Para alterar ou desfazer, use a conta fixa em Contas fixas.',
             );
         }
     }
@@ -466,6 +497,7 @@ export class TransactionsService {
                 : null,
             isDebtPayment: Boolean(t.debtPayment),
             isGoalContribution: Boolean(t.goalContribution),
+            payslip: payslipResponse(t.payslipLines),
             createdAt: t.createdAt,
         };
     }
