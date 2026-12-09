@@ -15,6 +15,10 @@ export interface Env {
     GOOGLE_CLIENT_ID?: string;
     RESEND_API_KEY?: string;
     EMAIL_FROM: string;
+    /** Notificações push: as três juntas, ou nenhuma (push desligado) */
+    VAPID_PUBLIC_KEY?: string;
+    VAPID_PRIVATE_KEY?: string;
+    VAPID_SUBJECT?: string;
 }
 
 /**
@@ -85,6 +89,19 @@ export function validateEnv(raw: Record<string, unknown>): Env {
         );
     }
 
+    const vapidPublic = read('VAPID_PUBLIC_KEY');
+    const vapidPrivate = read('VAPID_PRIVATE_KEY');
+    const vapidSubject = read('VAPID_SUBJECT');
+    if (Boolean(vapidPublic) !== Boolean(vapidPrivate)) {
+        errors.push('VAPID_PUBLIC_KEY e VAPID_PRIVATE_KEY vão juntas: preencha as duas ou nenhuma.');
+    }
+    if (vapidPublic && !vapidSubject) {
+        errors.push('VAPID_SUBJECT é obrigatória com as chaves VAPID (mailto:voce@exemplo.com ou https://…).');
+    }
+    if (vapidSubject && !/^(mailto:.+@.+|https:\/\/.+)$/.test(vapidSubject)) {
+        errors.push(`VAPID_SUBJECT deve ser mailto:… ou https://… (atual: "${vapidSubject}").`);
+    }
+
     if (errors.length > 0) {
         throw new Error(
             `Configuração inválida no .env:\n${errors.map((e) => `  - ${e}`).join('\n')}\n` +
@@ -104,6 +121,9 @@ export function validateEnv(raw: Record<string, unknown>): Env {
         GOOGLE_CLIENT_ID: read('GOOGLE_CLIENT_ID'),
         RESEND_API_KEY: read('RESEND_API_KEY'),
         EMAIL_FROM: read('EMAIL_FROM') ?? 'Capiconta <onboarding@resend.dev>',
+        VAPID_PUBLIC_KEY: vapidPublic,
+        VAPID_PRIVATE_KEY: vapidPrivate,
+        VAPID_SUBJECT: vapidSubject,
     };
 }
 

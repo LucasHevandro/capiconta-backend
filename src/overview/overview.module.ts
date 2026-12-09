@@ -9,5 +9,6 @@ import { OverviewService } from './overview.service';
     imports: [RecurrencesModule, CardsModule, DebtsModule],
     controllers: [OverviewController],
     providers: [OverviewService],
+    exports: [OverviewService],
 })
 export class OverviewModule { }

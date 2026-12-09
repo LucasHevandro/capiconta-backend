@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { ConfigModule } from '@nestjs/config';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { ScheduleModule } from '@nestjs/schedule';
 import { PrismaModule } from './prisma/prisma.module';
 import { EmailModule } from './email/email.module';
 import { AuthModule } from './auth/auth.module';
@@ -16,6 +17,7 @@ import { BudgetsModule } from './budgets/budgets.module';
 import { GoalsModule } from './goals/goals.module';
 import { OverviewModule } from './overview/overview.module';
 import { HealthModule } from './health/health.module';
+import { RemindersModule } from './reminders/reminders.module';
 import { PrismaExceptionFilter } from './common/filters/prisma-exception.filter';
 import { validateEnv } from './config/env.validation';
 import { JwtGuard } from './auth/guards/jwt.guard';
@@ -24,6 +26,7 @@ import { JwtGuard } from './auth/guards/jwt.guard';
   imports: [
     ConfigModule.forRoot({ isGlobal: true, envFilePath: '.env', validate: validateEnv }),
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: 120 }]),
+    ScheduleModule.forRoot(),
     PrismaModule,
     EmailModule,
     AuthModule,
@@ -38,6 +41,7 @@ import { JwtGuard } from './auth/guards/jwt.guard';
     GoalsModule,
     OverviewModule,
     HealthModule,
+    RemindersModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },

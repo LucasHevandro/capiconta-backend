@@ -73,8 +73,8 @@ export class OverviewService {
         };
     }
 
-    /** O que vence até o horizonte (e o que já venceu e não foi pago). */
-    private async upcoming(userId: string, today: string, horizon: string, month: string): Promise<Upcoming[]> {
+    /** O que vence até o horizonte (e o que já venceu e não foi pago). Usado também pelos lembretes. */
+    async upcoming(userId: string, today: string, horizon: string, month: string): Promise<Upcoming[]> {
         const [recThis, recNext, invoices, debts, planned] = await Promise.all([
             this.recurrences.findAll(userId, month),
             this.recurrences.findAll(userId, shiftMonth(month, 1)),
