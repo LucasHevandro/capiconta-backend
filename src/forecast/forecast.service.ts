@@ -51,8 +51,9 @@ export class ForecastService {
             this.warnings(userId),
         ]);
 
+        // Dinheiro aplicado não entra no caixa do mês
         const startingBalance = accounts
-            .filter((a) => a.type !== AccountType.CREDIT_CARD)
+            .filter((a) => a.type !== AccountType.CREDIT_CARD && a.type !== AccountType.INVESTMENT)
             .reduce((sum, a) => sum + Number(a.balance), 0);
 
         // Faturas por mês de vencimento; fechadas/vencidas de antes entram no mês atual

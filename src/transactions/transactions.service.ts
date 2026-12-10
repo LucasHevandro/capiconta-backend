@@ -58,6 +58,8 @@ const TRANSACTION_INCLUDE = {
     category: { select: { id: true, name: true, kind: true, color: true } },
     debtPayment: { select: { id: true } },
     goalContribution: { select: { id: true } },
+    investmentOperation: { select: { id: true } },
+    investmentIncome: { select: { id: true } },
     payslipLines: {
         orderBy: { sortOrder: 'asc' },
         select: { id: true, kind: true, name: true, amount: true, debtPaymentId: true },
@@ -361,6 +363,7 @@ export class TransactionsService {
      * Lançamentos gerados por outra tela só mudam por ela:
      * - pagamento de dívida mexe no saldo da dívida;
      * - aporte/retirada de meta é o valor guardado na meta (excluir aqui apagaria o aporte junto);
+     * - compra, venda e provento de investimento mexem na posição do ativo;
      * - salário com holerite: o valor é o líquido das linhas (e pode ter pago um consignado).
      */
     private assertEditable(transaction: TransactionWithRelations) {
@@ -372,6 +375,11 @@ export class TransactionsService {
         if (transaction.goalContribution) {
             throw new ConflictException(
                 'Este lançamento é um aporte ou retirada de meta. Para desfazer, use o histórico da meta em Metas.',
+            );
+        }
+        if (transaction.investmentOperation || transaction.investmentIncome) {
+            throw new ConflictException(
+                'Este lançamento é uma operação ou provento de investimento. Para desfazer, use o histórico do ativo em Investimentos.',
             );
         }
         if (transaction.payslipLines.length > 0) {
@@ -497,6 +505,7 @@ export class TransactionsService {
                 : null,
             isDebtPayment: Boolean(t.debtPayment),
             isGoalContribution: Boolean(t.goalContribution),
+            isInvestment: Boolean(t.investmentOperation || t.investmentIncome),
             payslip: payslipResponse(t.payslipLines),
             createdAt: t.createdAt,
         };
