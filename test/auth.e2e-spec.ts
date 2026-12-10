@@ -106,6 +106,7 @@ describe('POST /auth/register', () => {
             salaryDay: 5,
             avatarUrl: null,
             onboardedAt: null, // conta nova: o app abre o onboarding
+            hasPassword: true,
         });
         expect(body.user).not.toHaveProperty('passwordHash');
         expect(typeof body.accessToken).toBe('string');
@@ -190,7 +191,9 @@ describe('GET /auth/me', () => {
             id: body.user.id,
             email: body.user.email,
             salaryDay: 10,
+            hasPassword: true,
         });
+        expect(res.body).not.toHaveProperty('passwordHash');
     });
 
     it('recusa sem token, com token inválido e com o refresh token', async () => {

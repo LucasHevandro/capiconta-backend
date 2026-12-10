@@ -8,8 +8,10 @@ export class EmailService {
     private readonly resend: Resend | null = null;
     private readonly from: string;
     private readonly frontendUrl: string;
+    private readonly isProduction: boolean;
 
     constructor(config: ConfigService) {
+        this.isProduction = config.get<string>('NODE_ENV') === 'production';
         const apiKey = config.get<string>('RESEND_API_KEY');
         this.from = config.get<string>(
             'EMAIL_FROM',
@@ -46,11 +48,40 @@ export class EmailService {
         return this.send(to, 'Redefinição de senha da Capiconta', html, url);
     }
 
+    /** Link para confirmar o e-mail novo (só vale depois de aberto). */
+    async sendEmailChangeConfirmation(to: string, name: string, token: string) {
+        const url = `${this.frontendUrl}/confirmar-email?token=${token}`;
+        const html = `
+      <div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;color:#15201C">
+        <h2 style="margin:0 0 12px">Confirme seu novo e-mail</h2>
+        <p>Oi, ${this.escape(name)}! Recebemos um pedido para usar este endereço na sua conta da Capiconta.</p>
+        <p style="margin:24px 0">
+          <a href="${url}" style="background:#12221D;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:600">
+            Confirmar e-mail
+          </a>
+        </p>
+        <p style="font-size:14px;color:#5B6762">O link vale por 1 hora. Depois de confirmar, entre de novo com este e-mail. Se não foi você, ignore esta mensagem.</p>
+      </div>`;
+        return this.send(to, 'Confirme seu novo e-mail na Capiconta', html, url);
+    }
+
+    /** Aviso no endereço atual: se não foi a pessoa, ela fica sabendo. */
+    async sendEmailChangeNotice(to: string, name: string, newEmail: string) {
+        const html = `
+      <div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;color:#15201C">
+        <h2 style="margin:0 0 12px">Pedido de troca de e-mail</h2>
+        <p>Oi, ${this.escape(name)}! Pediram para trocar o e-mail da sua conta da Capiconta para <b>${this.escape(newEmail)}</b>.</p>
+        <p style="font-size:14px;color:#5B6762">A troca só vale depois de confirmada no endereço novo. Se não foi você, troque sua senha agora em Configurações › Conta, ou use "Esqueci minha senha".</p>
+      </div>`;
+        return this.send(to, 'Pedido de troca de e-mail na Capiconta', html);
+    }
+
     private async send(to: string, subject: string, html: string, link?: string) {
         if (!this.resend) {
-            this.logger.log(
-                `[e-mail simulado] para: ${to} | assunto: ${subject}${link ? ` | link: ${link}` : ''}`,
-            );
+            // O link de redefinição leva o token: em produção ele nunca vai para o log,
+            // senão quem lê o log consegue trocar a senha da pessoa
+            const shownLink = link && !this.isProduction ? ` | link: ${link}` : '';
+            this.logger.log(`[e-mail simulado] para: ${to} | assunto: ${subject}${shownLink}`);
             return false;
         }
 
