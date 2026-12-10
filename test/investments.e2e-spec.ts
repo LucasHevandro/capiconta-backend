@@ -184,6 +184,23 @@ describe('Proventos e resumo', () => {
     });
 });
 
+describe('Rentabilidade', () => {
+    it('sem fotos ainda: gráfico vazio; período inválido é recusado', async () => {
+        const s = await newSession();
+        const res = await call('get', '/investments/performance', s).expect(200);
+        expect(res.body).toEqual({
+            since: null,
+            points: [],
+            portfolioReturn: null,
+            cdiReturn: null,
+            percentOfCdi: null,
+            month: null,
+        });
+        await call('get', '/investments/performance?period=6M', s).expect(200);
+        await call('get', '/investments/performance?period=2Y', s).expect(400);
+    });
+});
+
 describe('Busca de código', () => {
     it('valida o formato antes de consultar; PETR4 funciona até sem token da brapi', async () => {
         const s = await newSession();
@@ -269,8 +286,18 @@ describe('Renda fixa', () => {
             .expect(201);
         expect(created.body).toMatchObject({ taxExempt: true, goal: { id: goal.body.id, name: 'Reserva' } });
 
+        // A posição inteira conta no guardado da meta (aplicado + rendimento)
+        const withInvestment = await call('get', `/goals/${goal.body.id}`, s).expect(200);
+        expect(Number(withInvestment.body.saved)).toBeGreaterThanOrEqual(300);
+        expect(withInvestment.body.investedValue).toBe(withInvestment.body.saved);
+        expect(withInvestment.body.investments).toEqual([
+            expect.objectContaining({ id: created.body.id, name: 'LCI', kind: 'FIXED_INCOME' }),
+        ]);
+
         const updated = await call('patch', `/investments/${created.body.id}`, s).send({ goalId: null }).expect(200);
         expect(updated.body.goal).toBeNull();
+        const without = await call('get', `/goals/${goal.body.id}`, s).expect(200);
+        expect(without.body).toMatchObject({ saved: '0.00', investedValue: '0.00', investments: [] });
         await call('patch', `/investments/${created.body.id}`, s).send({ ticker: 'X' }).expect(400);
     });
 });

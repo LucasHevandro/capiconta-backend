@@ -16,6 +16,11 @@ export interface GoalProgressInput {
     targetMonth: string | null;
     thisMonth: string;
     movements: GoalMovement[];
+    /**
+     * Valor que não veio de aporte, mas conta como guardado: o rendimento dos investimentos
+     * ligados à meta (valor de hoje − o que foi aplicado neles). Não entra no ritmo.
+     */
+    extraSaved?: number;
 }
 
 /**
@@ -24,8 +29,8 @@ export interface GoalProgressInput {
  * Ritmo = média líquida por mês nos últimos meses: até 3, contando o atual, e nunca antes
  * da criação da meta ou do primeiro aporte (o que vier primeiro).
  */
-export function goalProgress({ target, createdMonth, targetMonth, thisMonth, movements }: GoalProgressInput) {
-    const saved = movements.reduce((sum, m) => sum + m.value, 0);
+export function goalProgress({ target, createdMonth, targetMonth, thisMonth, movements, extraSaved = 0 }: GoalProgressInput) {
+    const saved = movements.reduce((sum, m) => sum + m.value, 0) + extraSaved;
     const remaining = Math.max(0, target - saved);
     const reached = saved >= target - EPSILON;
 

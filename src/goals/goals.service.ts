@@ -25,6 +25,10 @@ import { CreateGoalDto } from './dto/create-goal.dto';
 import { UpdateGoalDto } from './dto/update-goal.dto';
 import { ContributeDto } from './dto/contribute.dto';
 import { AccountsService } from '../accounts/accounts.service';
+import { InvestmentsService } from '../investments/investments.service';
+
+type GoalHoldings = Awaited<ReturnType<InvestmentsService['goalHoldings']>>;
+type GoalHolding = GoalHoldings extends Map<string, infer H> ? H : never;
 
 
 const EPSILON = 0.005;
@@ -61,6 +65,7 @@ export class GoalsService {
     constructor(
         private prisma: PrismaService,
         private accounts: AccountsService,
+        private investments: InvestmentsService,
     ) { }
 
     // ─── Leitura ────────────────────────────────────────────────────────────
@@ -70,11 +75,13 @@ export class GoalsService {
             include: GOAL_INCLUDE,
             orderBy: [{ status: 'asc' }, { createdAt: 'asc' }],
         });
-        return goals.map((g) => this.toResponse(g));
+        const holdings = await this.investments.goalHoldings(userId);
+        return goals.map((g) => this.toResponse(g, holdings.get(g.id)));
     }
 
     async findOne(userId: string, id: string) {
-        return this.toResponse(await this.findOwned(userId, id), true);
+        const [goal, holdings] = await Promise.all([this.findOwned(userId, id), this.investments.goalHoldings(userId)]);
+        return this.toResponse(goal, holdings.get(id), true);
     }
 
     /** Reserva de emergência: 6 meses dos gastos médios (últimos 3 meses completos). */
@@ -121,7 +128,7 @@ export class GoalsService {
             },
             include: GOAL_INCLUDE,
         });
-        return this.toResponse(goal, true);
+        return this.toResponse(goal, undefined, true);
     }
 
     async update(userId: string, id: string, dto: UpdateGoalDto) {
@@ -251,16 +258,23 @@ export class GoalsService {
         return account.id;
     }
 
-    private toResponse(goal: GoalWithRelations, withContributions = false) {
+    private toResponse(goal: GoalWithRelations, holding?: GoalHolding, withContributions = false) {
+        const investmentFlows = holding?.flows ?? [];
         const progress = goalProgress({
             target: goal.targetAmount.toNumber(),
             createdMonth: formatDateOnly(goal.createdAt).slice(0, 7),
             targetMonth: goal.targetDate ? formatDateOnly(goal.targetDate).slice(0, 7) : null,
             thisMonth: currentMonth(),
-            movements: goal.contributions.map((c) => ({
-                month: formatDateOnly(c.date).slice(0, 7),
-                value: signedValue(c),
-            })),
+            movements: [
+                ...goal.contributions.map((c) => ({
+                    month: formatDateOnly(c.date).slice(0, 7),
+                    value: signedValue(c),
+                })),
+                // Aplicações e resgates nos investimentos ligados contam como aporte e retirada
+                ...investmentFlows,
+            ],
+            // Rendimento dos investimentos ligados (valor de hoje − o que foi aplicado)
+            extraSaved: holding ? holding.value - investmentFlows.reduce((sum, f) => sum + f.value, 0) : 0,
         });
 
         return {
@@ -283,6 +297,8 @@ export class GoalsService {
             monthlyNeeded: progress.monthlyNeeded === null ? null : formatMoney(progress.monthlyNeeded),
             onTrack: progress.onTrack,
             lastContributionAt: goal.contributions[0] ? formatDateOnly(goal.contributions[0].date) : null,
+            investedValue: formatMoney(holding?.value ?? 0),
+            investments: holding?.items ?? [],
             createdAt: goal.createdAt,
             ...(withContributions && {
                 contributions: goal.contributions.map((c) => ({

@@ -37,6 +37,7 @@ model User {
   refreshTokens       RefreshToken[]
   pushSubscriptions   PushSubscription[]
   investments         Investment[]
+  portfolioSnapshots  PortfolioSnapshot[]
 
   @@map("users")
 }
@@ -626,4 +627,18 @@ model MarketQuote {
 
   @@id([source, symbol])
   @@map("market_quotes")
+}
+
+/// Foto diária da carteira, base do gráfico de rentabilidade (começa no dia em que o recurso entrou no ar).
+model PortfolioSnapshot {
+  userId   String   @map("user_id")
+  date     DateTime @db.Date
+  value    Decimal  @db.Decimal(14, 2) // valor da carteira (sem cotação: pelo custo)
+  net      Decimal  @db.Decimal(14, 2) // aportado líquido: compras − vendas − proventos recebidos
+  takenAt  DateTime @default(now()) @map("taken_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, date])
+  @@map("portfolio_snapshots")
 }

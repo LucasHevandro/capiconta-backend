@@ -131,6 +131,47 @@ export class InvestmentsService {
         return this.toResponse(investment, series, quotes, true);
     }
 
+    /**
+     * Investimentos ligados a metas, por meta: valor de hoje, o dinheiro aplicado/resgatado
+     * por mês (entra no ritmo da meta) e a lista para a tela da meta.
+     */
+    async goalHoldings(userId: string) {
+        const result = new Map<
+            string,
+            { value: number; flows: { month: string; value: number }[]; items: { id: string; name: string; kind: InvestmentKind; value: string }[] }
+        >();
+        const investments = await this.prisma.investment.findMany({
+            where: { userId, goalId: { not: null }, archived: false },
+            include: INVESTMENT_INCLUDE,
+            orderBy: { name: 'asc' },
+        });
+        if (investments.length === 0) return result;
+
+        const [series, quotes] = await Promise.all([this.seriesFor(investments), this.quotesFor(investments)]);
+        for (const investment of investments) {
+            const { position } = this.toResponse(investment, series, quotes);
+            // Sem cotação ainda: conta pelo custo
+            const value = Number(position.value ?? position.invested);
+            const entry = result.get(investment.goalId!) ?? { value: 0, flows: [], items: [] };
+            entry.value += value;
+            for (const op of investment.operations) {
+                const amount = op.amount.toNumber();
+                entry.flows.push({
+                    month: formatDateOnly(op.date).slice(0, 7),
+                    value: op.kind === InvestmentOperationKind.BUY ? amount : -amount,
+                });
+            }
+            entry.items.push({
+                id: investment.id,
+                name: investment.ticker && !isFixedIncome(investment.kind) ? investment.ticker.toUpperCase() : investment.name,
+                kind: investment.kind,
+                value: formatMoney(value),
+            });
+            result.set(investment.goalId!, entry);
+        }
+        return result;
+    }
+
     /** Busca o código antes de cadastrar: nome e cotação para a tela mostrar. */
     async lookup(query: LookupQueryDto) {
         const ticker = rule(() => normalizeTicker(query.kind, query.code))!;

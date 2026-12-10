@@ -85,4 +85,20 @@ describe('goalProgress', () => {
 
         expect(result.projectedMonth).toBeNull();
     });
+
+    it('rendimento de investimento ligado conta no guardado, mas não no ritmo', () => {
+        const result = goalProgress({
+            ...base,
+            movements: [
+                { month: '2026-12', value: 1000 }, // aplicação no investimento da meta
+                { month: '2026-11', value: 1000 },
+                { month: '2026-10', value: 1000 },
+            ],
+            extraSaved: 150,
+        });
+
+        expect(result.saved).toBe(3150);
+        expect(result.pace).toBe(1000);
+        expect(result.remaining).toBe(2850);
+    });
 });

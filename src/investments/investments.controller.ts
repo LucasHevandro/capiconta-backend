@@ -21,6 +21,8 @@ import { CreateOperationDto } from './dto/create-operation.dto';
 import { LookupQueryDto } from './dto/lookup-query.dto';
 import { CreateIncomeDto } from './dto/create-income.dto';
 import { PortfolioService } from './portfolio.service';
+import { PerformanceService } from './performance.service';
+import { PerformanceQueryDto } from './dto/performance-query.dto';
 
 @ApiTags('Investimentos')
 @ApiBearerAuth()
@@ -29,6 +31,7 @@ export class InvestmentsController {
     constructor(
         private investments: InvestmentsService,
         private portfolio: PortfolioService,
+        private performance: PerformanceService,
     ) { }
 
     @Get()
@@ -42,6 +45,12 @@ export class InvestmentsController {
     @ApiOperation({ summary: 'Resumo da carteira: total, alocação por tipo e proventos de 12 meses' })
     summary(@CurrentUser('id') userId: string) {
         return this.portfolio.summary(userId);
+    }
+
+    @Get('performance')
+    @ApiOperation({ summary: 'Rentabilidade acumulada da carteira contra o CDI (das fotos diárias)' })
+    performanceChart(@CurrentUser('id') userId: string, @Query() query: PerformanceQueryDto) {
+        return this.performance.performance(userId, query.period);
     }
 
     @Get('lookup')
