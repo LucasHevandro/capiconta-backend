@@ -56,10 +56,22 @@ export class AccountsService {
     async update(userId: string, id: string, dto: UpdateAccountDto) {
         const account = await this.findOwned(userId, id);
         this.assertNotCard(account);
+        if (account.type === AccountType.INVESTMENT) {
+            if (dto.type !== undefined && dto.type !== account.type) {
+                throw new BadRequestException('A conta de investimentos não muda de tipo.');
+            }
+            if (dto.initialBalance !== undefined && !account.initialBalance.equals(dto.initialBalance)) {
+                throw new BadRequestException('O saldo da conta de investimentos vem das aplicações e resgates.');
+            }
+        }
 
         if (dto.archived === true && !account.archived) {
             const active = await this.prisma.account.count({
-                where: { userId, archived: false, type: { not: AccountType.CREDIT_CARD } },
+                where: {
+                    userId,
+                    archived: false,
+                    type: { notIn: [AccountType.CREDIT_CARD, AccountType.INVESTMENT] },
+                },
             });
             if (active <= 1) {
                 throw new BadRequestException(

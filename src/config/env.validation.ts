@@ -19,6 +19,10 @@ export interface Env {
     VAPID_PUBLIC_KEY?: string;
     VAPID_PRIVATE_KEY?: string;
     VAPID_SUBJECT?: string;
+    /** Cotações da B3 (brapi.dev). Sem ele, só PETR4, MGLU3, VALE3 e ITUB4. */
+    BRAPI_TOKEN?: string;
+    /** Chave Demo da CoinGecko (opcional; sem ela o limite é menor). */
+    COINGECKO_API_KEY?: string;
 }
 
 /**
@@ -124,6 +128,8 @@ export function validateEnv(raw: Record<string, unknown>): Env {
         VAPID_PUBLIC_KEY: vapidPublic,
         VAPID_PRIVATE_KEY: vapidPrivate,
         VAPID_SUBJECT: vapidSubject,
+        BRAPI_TOKEN: read('BRAPI_TOKEN'),
+        COINGECKO_API_KEY: read('COINGECKO_API_KEY'),
     };
 }
 

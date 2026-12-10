@@ -36,6 +36,8 @@ model User {
   emailChangeTokens   EmailChangeToken[]
   refreshTokens       RefreshToken[]
   pushSubscriptions   PushSubscription[]
+  investments         Investment[]
+  portfolioSnapshots  PortfolioSnapshot[]
 
   @@map("users")
 }
@@ -110,6 +112,7 @@ enum AccountType {
   CASH // dinheiro / carteira
   WALLET // conta digital, vale etc.
   CREDIT_CARD // cartão de crédito: saldo negativo = quanto se deve
+  INVESTMENT // dinheiro aplicado: criada sozinha no primeiro investimento, saldo = quanto foi aplicado
 }
 
 model Account {
@@ -212,6 +215,8 @@ model Transaction {
   recurrence         Recurrence?       @relation(fields: [recurrenceId], references: [id], onDelete: SetNull)
   debtPayment        DebtPayment?
   goalContribution   GoalContribution?
+  investmentOperation InvestmentOperation?
+  investmentIncome   InvestmentIncome?
   payslipLines       PayslipLine[]
 
   @@unique([recurrenceId, referenceMonth]) // não lança a mesma conta fixa duas vezes no mês
@@ -363,6 +368,7 @@ model Goal {
   user          User               @relation(fields: [userId], references: [id], onDelete: Cascade)
   account       Account?           @relation(fields: [accountId], references: [id], onDelete: SetNull)
   contributions GoalContribution[]
+  investments   Investment[]
 
   @@index([userId, status])
   @@map("goals")
@@ -493,4 +499,146 @@ model DebtPayment {
 
   @@index([debtId, paidAt])
   @@map("debt_payments")
+}
+
+// ─────────────────────────── Investimentos
+
+enum InvestmentKind {
+  FIXED_INCOME // renda fixa: CDB, LCI, LCA, Tesouro, debênture
+  STOCK // ação
+  REIT // fundo imobiliário (FII)
+  ETF
+  CRYPTO
+}
+
+enum FixedIncomeIndexer {
+  CDI // rate = % do CDI (110 = 110% do CDI)
+  IPCA // rate = taxa real ao ano somada ao IPCA (6.8 = IPCA + 6,8%)
+  PREFIXED // rate = taxa ao ano (13.5 = 13,5% a.a.)
+}
+
+enum InvestmentOperationKind {
+  BUY // compra ou aplicação
+  SELL // venda ou resgate
+}
+
+enum InvestmentIncomeKind {
+  DIVIDEND // dividendo
+  JCP // juros sobre capital próprio
+  REIT_INCOME // rendimento de FII
+}
+
+/// Um ativo da carteira. Posição, preço médio e resultado saem das operações.
+model Investment {
+  id     String         @id @default(uuid())
+  userId String         @map("user_id")
+  kind   InvestmentKind
+  name   String // "CDB Banco Inter", "ITSA4", "Bitcoin"
+  ticker String? // código na B3 (ITSA4) ou id na CoinGecko (bitcoin); null na renda fixa
+
+  // Só renda fixa
+  issuer       String? // emissor: "Banco Inter", "Tesouro Nacional"
+  indexer      FixedIncomeIndexer?
+  rate         Decimal?            @db.Decimal(9, 4)
+  maturityDate DateTime?           @map("maturity_date") @db.Date
+  taxExempt    Boolean             @default(false) @map("tax_exempt") // LCI, LCA, CRI, CRA
+
+  goalId    String?  @map("goal_id") // posição inteira conta para a meta
+  archived  Boolean  @default(false)
+  notes     String?
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user       User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  goal       Goal?                 @relation(fields: [goalId], references: [id], onDelete: SetNull)
+  operations InvestmentOperation[]
+  incomes    InvestmentIncome[]
+
+  @@index([userId, archived])
+  @@index([goalId])
+  @@map("investments")
+}
+
+/// Compra/aplicação ou venda/resgate. O dinheiro anda por uma transferência ligada.
+model InvestmentOperation {
+  id            String                  @id @default(uuid())
+  investmentId  String                  @map("investment_id")
+  kind          InvestmentOperationKind
+  date          DateTime                @db.Date
+  quantity      Decimal?                @db.Decimal(24, 8) // null na renda fixa
+  price         Decimal?                @db.Decimal(18, 8) // preço por unidade; null na renda fixa
+  fees          Decimal                 @default(0) @db.Decimal(14, 2) // corretagem, emolumentos
+  amount        Decimal                 @db.Decimal(14, 2) // quanto saiu (compra) ou entrou (venda) na conta
+  transactionId String?                 @unique @map("transaction_id")
+  createdAt     DateTime                @default(now()) @map("created_at")
+
+  investment  Investment   @relation(fields: [investmentId], references: [id], onDelete: Cascade)
+  transaction Transaction? @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+
+  @@index([investmentId, date])
+  @@map("investment_operations")
+}
+
+/// Dividendo, JCP ou rendimento recebido. Entra como receita na conta escolhida.
+model InvestmentIncome {
+  id            String               @id @default(uuid())
+  investmentId  String               @map("investment_id")
+  kind          InvestmentIncomeKind
+  date          DateTime             @db.Date
+  amount        Decimal              @db.Decimal(14, 2)
+  transactionId String?              @unique @map("transaction_id")
+  createdAt     DateTime             @default(now()) @map("created_at")
+
+  investment  Investment   @relation(fields: [investmentId], references: [id], onDelete: Cascade)
+  transaction Transaction? @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+
+  @@index([investmentId, date])
+  @@map("investment_incomes")
+}
+
+enum EconomicSeries {
+  CDI // série 12 do Banco Central: % ao dia, um valor por dia útil
+  IPCA // série 433: % ao mês (date = primeiro dia do mês)
+}
+
+/// Índices do Banco Central (SGS) usados para atualizar a renda fixa. Compartilhados por todos os usuários.
+model EconomicIndex {
+  series EconomicSeries
+  date   DateTime       @db.Date
+  value  Decimal        @db.Decimal(12, 8)
+
+  @@id([series, date])
+  @@map("economic_indexes")
+}
+
+enum QuoteSource {
+  B3 // ações, FIIs e ETFs (brapi)
+  CRYPTO // CoinGecko, preço em reais
+}
+
+/// Última cotação conhecida de cada ativo. Compartilhada por todos os usuários.
+model MarketQuote {
+  source    QuoteSource
+  symbol    String // ITSA4, bitcoin
+  name      String?
+  price     Decimal     @db.Decimal(18, 8)
+  quotedAt  DateTime    @map("quoted_at") // horário da cotação na fonte
+  updatedAt DateTime    @updatedAt @map("updated_at") // quando buscamos
+
+  @@id([source, symbol])
+  @@map("market_quotes")
+}
+
+/// Foto diária da carteira, base do gráfico de rentabilidade (começa no dia em que o recurso entrou no ar).
+model PortfolioSnapshot {
+  userId   String   @map("user_id")
+  date     DateTime @db.Date
+  value    Decimal  @db.Decimal(14, 2) // valor da carteira (sem cotação: pelo custo)
+  net      Decimal  @db.Decimal(14, 2) // aportado líquido: compras − vendas − proventos recebidos
+  takenAt  DateTime @default(now()) @map("taken_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, date])
+  @@map("portfolio_snapshots")
 }
