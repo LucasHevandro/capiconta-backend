@@ -373,6 +373,11 @@ export class AuthService {
         }
     }
 
+    /** Sessão nova (família de refresh token nova), como num login: usada depois de trocar a senha. */
+    startSession(userId: string, email: string) {
+        return this.generateTokens(userId, email);
+    }
+
     /** Login, cadastro, Google e troca de senha: abre uma sessão nova. */
     private async generateTokens(userId: string, email: string) {
         const tokens = this.signTokens(userId, email);
