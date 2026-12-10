@@ -91,6 +91,14 @@ export class AuthController {
         return this.authService.me(userId);
     }
 
+    @Post('me/onboarding')
+    @HttpCode(HttpStatus.OK)
+    @ApiBearerAuth()
+    @ApiOperation({ summary: 'Marca o onboarding como concluído (ou pulado); não volta a aparecer' })
+    completeOnboarding(@CurrentUser('id') userId: string) {
+        return this.authService.completeOnboarding(userId);
+    }
+
     @Public()
     @Post('forgot-password')
     @Throttle({ default: { limit: 3, ttl: 60_000 } })

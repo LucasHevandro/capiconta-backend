@@ -21,6 +21,7 @@ model User {
   avatarUrl    String?   @map("avatar_url")
   salaryDay    Int?      @map("salary_day") // dia que começa o "mês financeiro" (1–28)
   remindedOn   DateTime? @map("reminded_on") @db.Date // último dia em que o lembrete diário foi enviado
+  onboardedAt  DateTime? @map("onboarded_at") // concluiu ou pulou o onboarding; null = ainda não passou por ele
   createdAt    DateTime  @default(now()) @map("created_at")
   updatedAt    DateTime  @updatedAt @map("updated_at")
 

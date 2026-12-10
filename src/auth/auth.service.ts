@@ -24,6 +24,7 @@ const USER_PUBLIC_SELECT = {
     email: true,
     avatarUrl: true,
     salaryDay: true,
+    onboardedAt: true,
     createdAt: true,
 } as const;
 
@@ -235,6 +236,16 @@ export class AuthService {
         });
     }
 
+    // ─── Onboarding ─────────────────────────────────────────────────────────
+    /** Concluiu ou pulou o onboarding. Repetir não muda a data da primeira vez. */
+    async completeOnboarding(userId: string) {
+        await this.prisma.user.updateMany({
+            where: { id: userId, onboardedAt: null },
+            data: { onboardedAt: new Date() },
+        });
+        return this.me(userId);
+    }
+
     // ─── Esqueci minha senha ────────────────────────────────────────────────
     async forgotPassword(rawEmail: string) {
         // Mesma resposta exista ou não a conta, para não revelar e-mails cadastrados
@@ -320,6 +331,7 @@ export class AuthService {
         email: string;
         avatarUrl: string | null;
         salaryDay: number | null;
+        onboardedAt: Date | null;
     }) {
         return {
             id: user.id,
@@ -327,6 +339,7 @@ export class AuthService {
             email: user.email,
             avatarUrl: user.avatarUrl,
             salaryDay: user.salaryDay,
+            onboardedAt: user.onboardedAt,
         };
     }
 
