@@ -17,6 +17,8 @@ import { formatDateOnly, toDateOnly, todayDateOnly } from '../common/month';
 import { formatMoney } from '../common/money';
 import { AccountsService } from '../accounts/accounts.service';
 import { computePosition, type PositionOperation } from './position';
+import { valueFixedIncome, type FixedIncomeTerms, type IndexSeries } from './fixed-income';
+import { EconomicIndexesService } from './economic-indexes.service';
 import {
     formatQuantity,
     InvestmentRuleError,
@@ -58,6 +60,23 @@ function toPositionOperation(op: Pick<Operation, 'kind' | 'date' | 'quantity' | 
     };
 }
 
+const brMoney = (value: number) =>
+    value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }).replace(/\u00a0/g, ' ');
+
+const EMPTY_SERIES: IndexSeries = { cdi: [], ipca: [] };
+
+function fixedIncomeTerms(investment: Pick<InvestmentWithRelations, 'indexer' | 'rate' | 'taxExempt'>): FixedIncomeTerms {
+    return {
+        indexer: investment.indexer ?? 'PREFIXED',
+        rate: investment.rate?.toNumber() ?? 0,
+        taxExempt: investment.taxExempt,
+    };
+}
+
+function fixedIncomeOperations(ops: Pick<Operation, 'kind' | 'date' | 'amount'>[]) {
+    return ops.map((o) => ({ kind: o.kind, date: formatDateOnly(o.date), amount: o.amount.toNumber() }));
+}
+
 /** Converte regra quebrada em 400 com a mesma mensagem. */
 function rule<T>(fn: () => T): T {
     try {
@@ -73,6 +92,7 @@ export class InvestmentsService {
     constructor(
         private prisma: PrismaService,
         private accounts: AccountsService,
+        private indexes: EconomicIndexesService,
     ) { }
 
     // ─── Leitura ────────────────────────────────────────────────────────────
@@ -82,11 +102,13 @@ export class InvestmentsService {
             include: INVESTMENT_INCLUDE,
             orderBy: [{ archived: 'asc' }, { kind: 'asc' }, { name: 'asc' }],
         });
-        return investments.map((i) => this.toResponse(i));
+        const series = await this.seriesFor(investments);
+        return investments.map((i) => this.toResponse(i, series));
     }
 
     async findOne(userId: string, id: string) {
-        return this.toResponse(await this.findOwned(userId, id), true);
+        const investment = await this.findOwned(userId, id);
+        return this.toResponse(investment, await this.seriesFor([investment]), true);
     }
 
     // ─── Cadastro ───────────────────────────────────────────────────────────
@@ -145,6 +167,7 @@ export class InvestmentsService {
             return investment.id;
         });
 
+        if (fixed) await this.indexes.ensureFrom(formatDateOnly(date));
         return this.findOne(userId, id);
     }
 
@@ -223,6 +246,33 @@ export class InvestmentsService {
             }
         }
 
+        if (fixed) {
+            const first = investment.operations[0] ? formatDateOnly(investment.operations[0].date) : dateText;
+            await this.indexes.ensureFrom(first < dateText ? first : dateText);
+        }
+        if (fixed && dto.kind === InvestmentOperationKind.SELL) {
+            const terms = fixedIncomeTerms(investment);
+            const series = await this.seriesFor([investment], dateText);
+            const current = fixedIncomeOperations(investment.operations);
+            const { oversoldAt } = valueFixedIncome(
+                [...current, { kind: 'SELL', date: dateText, amount: values.amount }],
+                terms,
+                series,
+                dateText,
+            );
+            if (oversoldAt === dateText) {
+                const available = valueFixedIncome(current.filter((o) => o.date <= dateText), terms, series, dateText).net;
+                throw new BadRequestException(
+                    `Em ${brDate(dateText)} o disponível para resgate era cerca de ${brMoney(available)} (líquido de impostos).`,
+                );
+            }
+            if (oversoldAt) {
+                throw new BadRequestException(
+                    `Com este resgate, o resgate de ${brDate(oversoldAt)} ficaria maior que o disponível.`,
+                );
+            }
+        }
+
         const cashAccountId = await this.resolveCashAccount(userId, dto.accountId);
         await this.prisma.$transaction(async (tx) => {
             await this.createOperation(tx, {
@@ -247,12 +297,22 @@ export class InvestmentsService {
         const operation = investment.operations.find((o) => o.id === operationId);
         if (!operation) throw new NotFoundException('Operação não encontrada');
 
-        if (!isFixedIncome(investment.kind) && operation.kind === InvestmentOperationKind.BUY) {
-            const rest = investment.operations.filter((o) => o.id !== operationId).map(toPositionOperation);
-            const { oversoldAt } = computePosition(rest);
+        if (operation.kind === InvestmentOperationKind.BUY) {
+            const rest = investment.operations.filter((o) => o.id !== operationId);
+            const fixed = isFixedIncome(investment.kind);
+            const { oversoldAt } = fixed
+                ? valueFixedIncome(
+                    fixedIncomeOperations(rest),
+                    fixedIncomeTerms(investment),
+                    await this.seriesFor([investment]),
+                    todayDateOnly(),
+                )
+                : computePosition(rest.map(toPositionOperation));
             if (oversoldAt) {
                 throw new ConflictException(
-                    `Sem esta compra, a venda de ${brDate(oversoldAt)} ficaria maior que a quantidade. Desfaça a venda primeiro.`,
+                    fixed
+                        ? `Sem esta aplicação, o resgate de ${brDate(oversoldAt)} ficaria maior que o disponível. Desfaça o resgate primeiro.`
+                        : `Sem esta compra, a venda de ${brDate(oversoldAt)} ficaria maior que a quantidade. Desfaça a venda primeiro.`,
                 );
             }
         }
@@ -358,28 +418,46 @@ export class InvestmentsService {
         return goal.id;
     }
 
+    /** CDI/IPCA desde a operação mais antiga de renda fixa da lista (nada se não houver renda fixa). */
+    private async seriesFor(investments: InvestmentWithRelations[], extraDate?: string): Promise<IndexSeries> {
+        const dates = investments
+            .filter((i) => isFixedIncome(i.kind) && i.operations.length > 0)
+            .map((i) => formatDateOnly(i.operations[0].date));
+        if (extraDate && dates.length) dates.push(extraDate);
+        if (dates.length === 0) return EMPTY_SERIES;
+        return this.indexes.load(dates.sort()[0]);
+    }
+
     private unit(kind: InvestmentKind) {
         if (kind === InvestmentKind.STOCK) return 'ações';
         if (kind === InvestmentKind.CRYPTO) return 'unidades';
         return 'cotas';
     }
 
-    private toResponse(investment: InvestmentWithRelations, detail = false) {
+    private toResponse(investment: InvestmentWithRelations, series: IndexSeries, detail = false) {
         const fixed = isFixedIncome(investment.kind);
         const ops = investment.operations;
 
         let position: Record<string, string | null>;
+        let fixedIncome: Record<string, unknown> | null = null;
         if (fixed) {
-            // Aplicado líquido. O valor atualizado (CDI/IPCA) vem na próxima etapa.
-            const net = ops.reduce(
-                (sum, o) => (o.kind === InvestmentOperationKind.BUY ? sum.plus(o.amount) : sum.minus(o.amount)),
-                new Prisma.Decimal(0),
-            );
+            const v = valueFixedIncome(fixedIncomeOperations(ops), fixedIncomeTerms(investment), series, todayDateOnly());
             position = {
                 quantity: null,
                 averagePrice: null,
-                invested: formatMoney(Prisma.Decimal.max(net, 0)),
+                invested: formatMoney(v.invested),
+                value: formatMoney(v.gross),
                 realized: null,
+            };
+            fixedIncome = {
+                gross: formatMoney(v.gross),
+                gain: formatMoney(v.gain),
+                iof: formatMoney(v.iof),
+                ir: formatMoney(v.ir),
+                net: formatMoney(v.net),
+                irRate: v.irRate,
+                nextIrDrop: v.nextIrDrop,
+                ratesUntil: v.ratesUntil,
             };
         } else {
             const p = computePosition(ops.map(toPositionOperation));
@@ -387,6 +465,7 @@ export class InvestmentsService {
                 quantity: formatQuantity(p.quantity),
                 averagePrice: p.quantity ? new Prisma.Decimal(p.averagePrice).toFixed(6) : null,
                 invested: formatMoney(p.cost),
+                value: null, // cotação entra na próxima etapa
                 realized: formatMoney(p.realized),
             };
         }
@@ -405,6 +484,7 @@ export class InvestmentsService {
             archived: investment.archived,
             notes: investment.notes,
             position,
+            fixedIncome,
             firstDate: ops.length ? formatDateOnly(ops[0].date) : null,
             createdAt: investment.createdAt,
             ...(detail && {

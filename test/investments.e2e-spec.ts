@@ -78,8 +78,10 @@ describe('Ações', () => {
             quantity: '300',
             averagePrice: '9.310000',
             invested: '2793.00',
+            value: null,
             realized: '112.00',
         });
+        expect(sold.body.fixedIncome).toBeNull();
         expect(sold.body.operations).toHaveLength(3);
         expect(sold.body.operations[0]).toMatchObject({ kind: 'SELL', amount: '1043.00', account: { id: s.accountId } });
 
@@ -163,10 +165,26 @@ describe('Renda fixa', () => {
             operations: [{ kind: 'BUY', amount: '5000.00' }],
         });
 
+        // Valor atualizado pelo CDI (depende do Banco Central ter respondido): bruto ≥ aplicado
+        const detail = await call('get', `/investments/${id}`, s).expect(200);
+        expect(detail.body.fixedIncome).toMatchObject({ irRate: expect.any(Number) });
+        expect(Number(detail.body.fixedIncome.gross)).toBeGreaterThanOrEqual(5000);
+        expect(Number(detail.body.fixedIncome.net)).toBeLessThanOrEqual(Number(detail.body.fixedIncome.gross));
+        expect(detail.body.position.value).toBe(detail.body.fixedIncome.gross);
+
+        // Resgate maior que o disponível
+        const tooMuch = await call('post', `/investments/${id}/operations`, s)
+            .send({ kind: 'SELL', accountId: s.accountId, date: '2026-12-01', amount: 50000 })
+            .expect(400);
+        expect(tooMuch.body.message).toContain('disponível para resgate');
+
         await call('post', `/investments/${id}/operations`, s)
             .send({ kind: 'SELL', accountId: s.accountId, date: '2026-12-01', amount: 1200 })
             .expect(201);
         expect(await balances(s)).toEqual({ CHECKING: '-3800.00', INVESTMENT: '3800.00' });
+
+        // A aplicação sustenta o resgate: não dá para desfazer antes dele
+        await call('delete', `/investments/${id}/operations/${created.body.operations[0].id}`, s).expect(409);
 
         // Quantidade e preço não valem na renda fixa; indexador não vale na bolsa
         await call('post', `/investments/${id}/operations`, s)
