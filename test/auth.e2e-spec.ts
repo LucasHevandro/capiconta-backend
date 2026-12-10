@@ -9,6 +9,7 @@ interface PublicUser {
     email: string;
     avatarUrl: string | null;
     salaryDay: number | null;
+    onboardedAt: string | null;
 }
 
 interface AuthBody {
@@ -104,6 +105,7 @@ describe('POST /auth/register', () => {
             email: email.toLowerCase(),
             salaryDay: 5,
             avatarUrl: null,
+            onboardedAt: null, // conta nova: o app abre o onboarding
         });
         expect(body.user).not.toHaveProperty('passwordHash');
         expect(typeof body.accessToken).toBe('string');
@@ -197,6 +199,26 @@ describe('GET /auth/me', () => {
         await get('/auth/me').expect(401);
         await get('/auth/me').set('Authorization', bearer('token.invalido.aqui')).expect(401);
         await get('/auth/me').set('Authorization', bearer(body.refreshToken)).expect(401);
+    });
+});
+
+describe('POST /auth/me/onboarding', () => {
+    it('marca o onboarding como concluído, e repetir mantém a primeira data', async () => {
+        const { body } = await registerUser();
+
+        const first = await post('/auth/me/onboarding').set('Authorization', bearer(body.accessToken)).expect(200);
+        const done = (first.body as PublicUser).onboardedAt;
+        expect(typeof done).toBe('string');
+
+        const again = await post('/auth/me/onboarding').set('Authorization', bearer(body.accessToken)).expect(200);
+        expect((again.body as PublicUser).onboardedAt).toBe(done);
+
+        const me = await get('/auth/me').set('Authorization', bearer(body.accessToken)).expect(200);
+        expect((me.body as PublicUser).onboardedAt).toBe(done);
+    });
+
+    it('exige login', async () => {
+        await post('/auth/me/onboarding').expect(401);
     });
 });
 

@@ -41,6 +41,7 @@ const passwordUser = {
     googleId: null,
     avatarUrl: null,
     salaryDay: null,
+    onboardedAt: null,
 };
 
 describe('AuthService.googleLogin', () => {
