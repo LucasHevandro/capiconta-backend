@@ -609,3 +609,21 @@ model EconomicIndex {
   @@id([series, date])
   @@map("economic_indexes")
 }
+
+enum QuoteSource {
+  B3 // ações, FIIs e ETFs (brapi)
+  CRYPTO // CoinGecko, preço em reais
+}
+
+/// Última cotação conhecida de cada ativo. Compartilhada por todos os usuários.
+model MarketQuote {
+  source    QuoteSource
+  symbol    String // ITSA4, bitcoin
+  name      String?
+  price     Decimal     @db.Decimal(18, 8)
+  quotedAt  DateTime    @map("quoted_at") // horário da cotação na fonte
+  updatedAt DateTime    @updatedAt @map("updated_at") // quando buscamos
+
+  @@id([source, symbol])
+  @@map("market_quotes")
+}

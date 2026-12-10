@@ -74,11 +74,11 @@ describe('Ações', () => {
         const sold = await call('post', `/investments/${id}/operations`, s)
             .send({ kind: 'SELL', accountId: s.accountId, date: '2026-12-09', quantity: 100, price: 10.45, fees: 2 })
             .expect(201);
-        expect(sold.body.position).toEqual({
+        // value e gain dependem da cotação (brapi); aqui só o que vem das operações
+        expect(sold.body.position).toMatchObject({
             quantity: '300',
             averagePrice: '9.310000',
             invested: '2793.00',
-            value: null,
             realized: '112.00',
         });
         expect(sold.body.fixedIncome).toBeNull();
@@ -131,6 +131,21 @@ describe('Ações', () => {
             .send({ ...body, ticker: 'BOVA11', accountId: investmentAccount.id })
             .expect(400);
         await call('patch', `/accounts/${investmentAccount.id}`, s).send({ initialBalance: 100 }).expect(400);
+    });
+});
+
+describe('Busca de código', () => {
+    it('valida o formato antes de consultar; PETR4 funciona até sem token da brapi', async () => {
+        const s = await newSession();
+        await call('get', '/investments/lookup?kind=STOCK&code=PETR', s).expect(400);
+        await call('get', '/investments/lookup?kind=FIXED_INCOME&code=X', s).expect(400);
+
+        const res = await call('get', '/investments/lookup?kind=STOCK&code=petr4', s);
+        expect([200, 503]).toContain(res.status); // 503 se a brapi estiver fora
+        if (res.status === 200) expect(res.body).toMatchObject({ symbol: 'PETR4', price: expect.any(String) });
+
+        const coins = await call('get', '/investments/coins', s).expect(200);
+        expect(coins.body[0]).toEqual({ id: 'bitcoin', name: 'Bitcoin', symbol: 'BTC' });
     });
 });
 

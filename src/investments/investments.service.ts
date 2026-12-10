@@ -3,6 +3,7 @@ import {
     ConflictException,
     Injectable,
     NotFoundException,
+    ServiceUnavailableException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -19,6 +20,8 @@ import { AccountsService } from '../accounts/accounts.service';
 import { computePosition, type PositionOperation } from './position';
 import { valueFixedIncome, type FixedIncomeTerms, type IndexSeries } from './fixed-income';
 import { EconomicIndexesService } from './economic-indexes.service';
+import { MarketQuotesService, quoteKey, quoteSourceOf, type StoredQuote } from './market-quotes.service';
+import { POPULAR_COINS } from './market-clients';
 import {
     formatQuantity,
     InvestmentRuleError,
@@ -30,6 +33,7 @@ import {
 import { CreateInvestmentDto } from './dto/create-investment.dto';
 import { UpdateInvestmentDto } from './dto/update-investment.dto';
 import { CreateOperationDto } from './dto/create-operation.dto';
+import { LookupQueryDto } from './dto/lookup-query.dto';
 
 const NAME_SELECT = { select: { id: true, name: true } } as const;
 
@@ -93,6 +97,7 @@ export class InvestmentsService {
         private prisma: PrismaService,
         private accounts: AccountsService,
         private indexes: EconomicIndexesService,
+        private quotes: MarketQuotesService,
     ) { }
 
     // ─── Leitura ────────────────────────────────────────────────────────────
@@ -102,13 +107,30 @@ export class InvestmentsService {
             include: INVESTMENT_INCLUDE,
             orderBy: [{ archived: 'asc' }, { kind: 'asc' }, { name: 'asc' }],
         });
-        const series = await this.seriesFor(investments);
-        return investments.map((i) => this.toResponse(i, series));
+        const [series, quotes] = await Promise.all([this.seriesFor(investments), this.quotesFor(investments)]);
+        return investments.map((i) => this.toResponse(i, series, quotes));
     }
 
     async findOne(userId: string, id: string) {
         const investment = await this.findOwned(userId, id);
-        return this.toResponse(investment, await this.seriesFor([investment]), true);
+        const [series, quotes] = await Promise.all([this.seriesFor([investment]), this.quotesFor([investment])]);
+        return this.toResponse(investment, series, quotes, true);
+    }
+
+    /** Busca o código antes de cadastrar: nome e cotação para a tela mostrar. */
+    async lookup(query: LookupQueryDto) {
+        const ticker = rule(() => normalizeTicker(query.kind, query.code))!;
+        const result = await this.quotes.lookup(query.kind, ticker);
+        if (result.status === 'not_found') throw new NotFoundException(this.notFoundMessage(query.kind, ticker));
+        if (result.status === 'unavailable') {
+            throw new ServiceUnavailableException('Não foi possível buscar a cotação agora. Tente de novo em instantes.');
+        }
+        return { symbol: result.symbol, name: result.name, price: String(result.price), quotedAt: result.quotedAt };
+    }
+
+    /** Moedas sugeridas na tela "Novo investimento". */
+    coins() {
+        return POPULAR_COINS;
     }
 
     // ─── Cadastro ───────────────────────────────────────────────────────────
@@ -132,6 +154,11 @@ export class InvestmentsService {
         }
 
         const values = rule(() => operationValues(dto.kind, InvestmentOperationKind.BUY, dto));
+        if (ticker) {
+            // Confere se o código existe; com a fonte fora do ar, cadastra assim mesmo (cotação vem depois)
+            const lookup = await this.quotes.lookup(dto.kind, ticker);
+            if (lookup.status === 'not_found') throw new BadRequestException(this.notFoundMessage(dto.kind, ticker));
+        }
         const goalId = await this.resolveGoal(userId, dto.goalId);
         const origin = await this.resolveCashAccount(userId, dto.accountId);
         const date = toDateOnly(dto.date ?? todayDateOnly());
@@ -428,18 +455,38 @@ export class InvestmentsService {
         return this.indexes.load(dates.sort()[0]);
     }
 
+    private quotesFor(investments: InvestmentWithRelations[]) {
+        return this.quotes.load(
+            investments
+                .filter((i) => i.ticker && !isFixedIncome(i.kind))
+                .map((i) => ({ source: quoteSourceOf(i.kind), symbol: i.ticker! })),
+        );
+    }
+
+    private notFoundMessage(kind: InvestmentKind, ticker: string) {
+        return kind === InvestmentKind.CRYPTO
+            ? `Não encontramos a moeda "${ticker}" na CoinGecko.`
+            : `Não encontramos ${ticker} na B3. Confira o código.`;
+    }
+
     private unit(kind: InvestmentKind) {
         if (kind === InvestmentKind.STOCK) return 'ações';
         if (kind === InvestmentKind.CRYPTO) return 'unidades';
         return 'cotas';
     }
 
-    private toResponse(investment: InvestmentWithRelations, series: IndexSeries, detail = false) {
+    private toResponse(
+        investment: InvestmentWithRelations,
+        series: IndexSeries,
+        quotes: Map<string, StoredQuote>,
+        detail = false,
+    ) {
         const fixed = isFixedIncome(investment.kind);
         const ops = investment.operations;
 
         let position: Record<string, string | null>;
         let fixedIncome: Record<string, unknown> | null = null;
+        let quote: { price: string; quotedAt: Date; name: string | null } | null = null;
         if (fixed) {
             const v = valueFixedIncome(fixedIncomeOperations(ops), fixedIncomeTerms(investment), series, todayDateOnly());
             position = {
@@ -447,6 +494,7 @@ export class InvestmentsService {
                 averagePrice: null,
                 invested: formatMoney(v.invested),
                 value: formatMoney(v.gross),
+                gain: formatMoney(v.gain),
                 realized: null,
             };
             fixedIncome = {
@@ -461,11 +509,15 @@ export class InvestmentsService {
             };
         } else {
             const p = computePosition(ops.map(toPositionOperation));
+            const stored = investment.ticker ? quotes.get(quoteKey(quoteSourceOf(investment.kind), investment.ticker)) : undefined;
+            const value = stored ? stored.price.times(p.quantity) : null;
+            if (stored) quote = { price: stored.price.toString(), quotedAt: stored.quotedAt, name: stored.name };
             position = {
                 quantity: formatQuantity(p.quantity),
                 averagePrice: p.quantity ? new Prisma.Decimal(p.averagePrice).toFixed(6) : null,
                 invested: formatMoney(p.cost),
-                value: null, // cotação entra na próxima etapa
+                value: value ? formatMoney(value) : null,
+                gain: value ? formatMoney(value.minus(p.cost)) : null,
                 realized: formatMoney(p.realized),
             };
         }
@@ -484,6 +536,7 @@ export class InvestmentsService {
             archived: investment.archived,
             notes: investment.notes,
             position,
+            quote,
             fixedIncome,
             firstDate: ops.length ? formatDateOnly(ops[0].date) : null,
             createdAt: investment.createdAt,

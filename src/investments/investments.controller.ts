@@ -11,13 +11,14 @@ import {
     Post,
     Query,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiConflictResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiConflictResponse, ApiNotFoundResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { ListAccountsQueryDto } from '../accounts/dto/list-accounts-query.dto';
 import { InvestmentsService } from './investments.service';
 import { CreateInvestmentDto } from './dto/create-investment.dto';
 import { UpdateInvestmentDto } from './dto/update-investment.dto';
 import { CreateOperationDto } from './dto/create-operation.dto';
+import { LookupQueryDto } from './dto/lookup-query.dto';
 
 @ApiTags('Investimentos')
 @ApiBearerAuth()
@@ -29,6 +30,20 @@ export class InvestmentsController {
     @ApiOperation({ summary: 'Listar investimentos com a posição de cada um' })
     findAll(@CurrentUser('id') userId: string, @Query() query: ListAccountsQueryDto) {
         return this.investments.findAll(userId, query.includeArchived);
+    }
+
+    // Antes de ':id'
+    @Get('lookup')
+    @ApiOperation({ summary: 'Busca um código (B3 ou CoinGecko): nome e cotação' })
+    @ApiNotFoundResponse({ description: 'Código não existe' })
+    lookup(@Query() query: LookupQueryDto) {
+        return this.investments.lookup(query);
+    }
+
+    @Get('coins')
+    @ApiOperation({ summary: 'Moedas sugeridas para cripto' })
+    coins() {
+        return this.investments.coins();
     }
 
     @Get(':id')
