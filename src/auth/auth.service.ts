@@ -86,7 +86,7 @@ export class AuthService {
         });
 
         const tokens = await this.generateTokens(user.id, user.email);
-        return { user, ...tokens };
+        return { user: { ...user, hasPassword: true }, ...tokens };
     }
 
     // ─── Login ──────────────────────────────────────────────────────────────
@@ -240,10 +240,14 @@ export class AuthService {
 
     // ─── Me ─────────────────────────────────────────────────────────────────
     async me(userId: string) {
-        return this.prisma.user.findUnique({
+        const user = await this.prisma.user.findUnique({
             where: { id: userId },
-            select: USER_PUBLIC_SELECT,
+            select: { ...USER_PUBLIC_SELECT, passwordHash: true },
         });
+        if (!user) return null;
+        // O hash nunca sai: só se a conta tem senha (conta só do Google não tem)
+        const { passwordHash, ...rest } = user;
+        return { ...rest, hasPassword: passwordHash !== null };
     }
 
     // ─── Onboarding ─────────────────────────────────────────────────────────
@@ -346,6 +350,7 @@ export class AuthService {
         avatarUrl: string | null;
         salaryDay: number | null;
         onboardedAt: Date | null;
+        passwordHash: string | null;
     }) {
         return {
             id: user.id,
@@ -354,6 +359,8 @@ export class AuthService {
             avatarUrl: user.avatarUrl,
             salaryDay: user.salaryDay,
             onboardedAt: user.onboardedAt,
+            /** Conta só do Google não tem senha: a tela mostra "Criar senha" */
+            hasPassword: user.passwordHash !== null,
         };
     }
 
