@@ -31,6 +31,14 @@ const USER_PUBLIC_SELECT = {
 const RESET_TOKEN_TTL_MS = 15 * 60 * 1000;
 
 /**
+ * Hash de uma senha qualquer, só para o login gastar o mesmo tempo com e sem conta:
+ * sem ele, e-mail inexistente respondia na hora e senha errada levava o tempo do bcrypt,
+ * e pela diferença dava para descobrir quais e-mails têm conta.
+ */
+let dummyHash: string | null = null;
+const getDummyHash = () => (dummyHash ??= bcrypt.hashSync('capiconta-sem-conta', 12));
+
+/**
  * Tempo em que o refresh token já trocado ainda é recusado sem derrubar a sessão.
  * Cobre duas abas (ou duas requisições) renovando ao mesmo tempo: a segunda perde a
  * corrida, mas não é ataque. Depois disso, reusar o token antigo = token vazado.
@@ -86,6 +94,9 @@ export class AuthService {
         const email = this.normalizeEmail(dto.email);
         const user = await this.prisma.user.findUnique({ where: { email } });
 
+        // Sempre compara uma senha, exista ou não a conta: o tempo de resposta não revela nada
+        const ok = await bcrypt.compare(dto.password, user?.passwordHash ?? getDummyHash());
+
         if (!user) {
             throw new UnauthorizedException('Credenciais inválidas');
         }
@@ -96,7 +107,6 @@ export class AuthService {
             );
         }
 
-        const ok = await bcrypt.compare(dto.password, user.passwordHash);
         if (!ok) {
             throw new UnauthorizedException('Credenciais inválidas');
         }
@@ -274,7 +284,9 @@ export class AuthService {
             }),
         ]);
 
-        await this.email.sendPasswordReset(user.email, user.name, token);
+        // Sem esperar o envio: com conta, a resposta demorava o tempo do e-mail, e pela diferença
+        // dava para descobrir quais e-mails têm conta. Falha de envio já é registrada no log.
+        void this.email.sendPasswordReset(user.email, user.name, token);
         return response;
     }
 
@@ -296,20 +308,22 @@ export class AuthService {
 
         const passwordHash = await bcrypt.hash(password, 12);
 
-        await this.prisma.$transaction([
-            this.prisma.user.update({
+        await this.prisma.$transaction(async (tx) => {
+            // Só marca se ninguém usou antes: dois pedidos com o mesmo link não trocam a senha duas vezes
+            const claimed = await tx.passwordResetToken.updateMany({
+                where: { id: resetToken.id, usedAt: null },
+                data: { usedAt: new Date() },
+            });
+            if (claimed.count === 0) {
+                throw new BadRequestException('Link inválido ou expirado. Peça um novo e-mail de redefinição.');
+            }
+            await tx.user.update({
                 where: { id: resetToken.userId },
                 data: { passwordHash },
-            }),
-            this.prisma.passwordResetToken.update({
-                where: { id: resetToken.id },
-                data: { usedAt: new Date() },
-            }),
+            });
             // Encerra as sessões abertas em todos os aparelhos
-            this.prisma.refreshToken.deleteMany({
-                where: { userId: resetToken.userId },
-            }),
-        ]);
+            await tx.refreshToken.deleteMany({ where: { userId: resetToken.userId } });
+        });
 
         return { message: 'Senha redefinida com sucesso. Entre com a nova senha.' };
     }

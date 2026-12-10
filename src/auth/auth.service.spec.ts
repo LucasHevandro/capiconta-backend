@@ -1,4 +1,4 @@
-import { UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, UnauthorizedException } from '@nestjs/common';
 import { AuthService } from './auth.service';
 
 /**
@@ -13,7 +13,7 @@ function setup() {
     const prisma = {
         user: { findFirst: jest.fn(), findUnique: jest.fn(), update: jest.fn(), create: jest.fn() },
         refreshToken: { create: jest.fn(), deleteMany: jest.fn() },
-        passwordResetToken: { create: jest.fn(), deleteMany: jest.fn() },
+        passwordResetToken: { create: jest.fn(), deleteMany: jest.fn(), findUnique: jest.fn() },
         // Forma em lista: as operações já foram chamadas, só esperamos todas
         $transaction: jest.fn((operations: unknown[]) => Promise.all(operations)),
     };
@@ -216,5 +216,28 @@ describe('sessão nova', () => {
         const [first, second] = prisma.refreshToken.create.mock.calls.map((call) => call[0].data.familyId);
         expect(typeof first).toBe('string');
         expect(first).not.toBe(second);
+    });
+});
+
+/** Dois pedidos com o mesmo link de redefinição: só o primeiro troca a senha. */
+describe('AuthService.resetPassword', () => {
+    it('recusa o link que outro pedido acabou de usar, sem trocar a senha', async () => {
+        const { service, prisma } = setup();
+        prisma.passwordResetToken.findUnique.mockResolvedValue({
+            id: 'reset-1',
+            userId: 'u1',
+            usedAt: null,
+            expiresAt: new Date(Date.now() + 60_000),
+        });
+        const tx = {
+            passwordResetToken: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+            user: { update: jest.fn() },
+            refreshToken: { deleteMany: jest.fn() },
+        };
+        prisma.$transaction.mockImplementation(((callback: (t: typeof tx) => Promise<unknown>) => callback(tx)) as never);
+
+        await expect(service.resetPassword('token-do-email', 'NovaSenha123')).rejects.toThrow(BadRequestException);
+        expect(tx.user.update).not.toHaveBeenCalled();
+        expect(tx.refreshToken.deleteMany).not.toHaveBeenCalled();
     });
 });

@@ -8,8 +8,10 @@ export class EmailService {
     private readonly resend: Resend | null = null;
     private readonly from: string;
     private readonly frontendUrl: string;
+    private readonly isProduction: boolean;
 
     constructor(config: ConfigService) {
+        this.isProduction = config.get<string>('NODE_ENV') === 'production';
         const apiKey = config.get<string>('RESEND_API_KEY');
         this.from = config.get<string>(
             'EMAIL_FROM',
@@ -48,9 +50,10 @@ export class EmailService {
 
     private async send(to: string, subject: string, html: string, link?: string) {
         if (!this.resend) {
-            this.logger.log(
-                `[e-mail simulado] para: ${to} | assunto: ${subject}${link ? ` | link: ${link}` : ''}`,
-            );
+            // O link de redefinição leva o token: em produção ele nunca vai para o log,
+            // senão quem lê o log consegue trocar a senha da pessoa
+            const shownLink = link && !this.isProduction ? ` | link: ${link}` : '';
+            this.logger.log(`[e-mail simulado] para: ${to} | assunto: ${subject}${shownLink}`);
             return false;
         }
 
