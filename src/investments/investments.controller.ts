@@ -19,12 +19,17 @@ import { CreateInvestmentDto } from './dto/create-investment.dto';
 import { UpdateInvestmentDto } from './dto/update-investment.dto';
 import { CreateOperationDto } from './dto/create-operation.dto';
 import { LookupQueryDto } from './dto/lookup-query.dto';
+import { CreateIncomeDto } from './dto/create-income.dto';
+import { PortfolioService } from './portfolio.service';
 
 @ApiTags('Investimentos')
 @ApiBearerAuth()
 @Controller('investments')
 export class InvestmentsController {
-    constructor(private investments: InvestmentsService) { }
+    constructor(
+        private investments: InvestmentsService,
+        private portfolio: PortfolioService,
+    ) { }
 
     @Get()
     @ApiOperation({ summary: 'Listar investimentos com a posição de cada um' })
@@ -33,6 +38,12 @@ export class InvestmentsController {
     }
 
     // Antes de ':id'
+    @Get('summary')
+    @ApiOperation({ summary: 'Resumo da carteira: total, alocação por tipo e proventos de 12 meses' })
+    summary(@CurrentUser('id') userId: string) {
+        return this.portfolio.summary(userId);
+    }
+
     @Get('lookup')
     @ApiOperation({ summary: 'Busca um código (B3 ou CoinGecko): nome e cotação' })
     @ApiNotFoundResponse({ description: 'Código não existe' })
@@ -95,5 +106,25 @@ export class InvestmentsController {
         @Param('operationId', ParseUUIDPipe) operationId: string,
     ) {
         return this.investments.removeOperation(userId, id, operationId);
+    }
+
+    @Post(':id/incomes')
+    @ApiOperation({ summary: 'Registrar dividendo, JCP ou rendimento (entra como receita)' })
+    addIncome(
+        @CurrentUser('id') userId: string,
+        @Param('id', ParseUUIDPipe) id: string,
+        @Body() dto: CreateIncomeDto,
+    ) {
+        return this.portfolio.addIncome(userId, id, dto);
+    }
+
+    @Delete(':id/incomes/:incomeId')
+    @ApiOperation({ summary: 'Desfazer provento (apaga a receita junto)' })
+    removeIncome(
+        @CurrentUser('id') userId: string,
+        @Param('id', ParseUUIDPipe) id: string,
+        @Param('incomeId', ParseUUIDPipe) incomeId: string,
+    ) {
+        return this.portfolio.removeIncome(userId, id, incomeId);
     }
 }

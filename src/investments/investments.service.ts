@@ -37,6 +37,16 @@ import { LookupQueryDto } from './dto/lookup-query.dto';
 
 const NAME_SELECT = { select: { id: true, name: true } } as const;
 
+/** Posição na resposta (valores em texto, como o resto da API). */
+interface PositionResponse {
+    quantity: string | null;
+    averagePrice: string | null;
+    invested: string;
+    value: string | null;
+    gain: string | null;
+    realized: string | null;
+}
+
 const INVESTMENT_INCLUDE = {
     goal: NAME_SELECT,
     operations: {
@@ -44,6 +54,10 @@ const INVESTMENT_INCLUDE = {
             transaction: { select: { account: NAME_SELECT, destinationAccount: NAME_SELECT } },
         },
         orderBy: [{ date: 'asc' }, { createdAt: 'asc' }],
+    },
+    incomes: {
+        include: { transaction: { select: { account: NAME_SELECT } } },
+        orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
     },
 } satisfies Prisma.InvestmentInclude;
 
@@ -235,7 +249,9 @@ export class InvestmentsService {
     /** Exclui o ativo e desfaz as transferências das operações (o dinheiro volta para as contas). */
     async remove(userId: string, id: string) {
         const investment = await this.findOwned(userId, id);
-        const transactionIds = investment.operations.flatMap((o) => (o.transactionId ? [o.transactionId] : []));
+        const transactionIds = [...investment.operations, ...investment.incomes].flatMap((o) =>
+            o.transactionId ? [o.transactionId] : [],
+        );
 
         await this.prisma.$transaction([
             this.prisma.transaction.deleteMany({ where: { id: { in: transactionIds }, userId } }),
@@ -484,7 +500,7 @@ export class InvestmentsService {
         const fixed = isFixedIncome(investment.kind);
         const ops = investment.operations;
 
-        let position: Record<string, string | null>;
+        let position: PositionResponse;
         let fixedIncome: Record<string, unknown> | null = null;
         let quote: { price: string; quotedAt: Date; name: string | null } | null = null;
         if (fixed) {
@@ -535,7 +551,10 @@ export class InvestmentsService {
             goal: investment.goal,
             archived: investment.archived,
             notes: investment.notes,
-            position,
+            position: {
+                ...position,
+                incomes: formatMoney(investment.incomes.reduce((sum, i) => sum.plus(i.amount), new Prisma.Decimal(0))),
+            },
             quote,
             fixedIncome,
             firstDate: ops.length ? formatDateOnly(ops[0].date) : null,
@@ -554,6 +573,13 @@ export class InvestmentsService {
                         (o.kind === InvestmentOperationKind.BUY
                             ? o.transaction?.account
                             : o.transaction?.destinationAccount) ?? null,
+                })),
+                incomes: investment.incomes.map((i) => ({
+                    id: i.id,
+                    kind: i.kind,
+                    date: formatDateOnly(i.date),
+                    amount: i.amount.toFixed(2),
+                    account: i.transaction?.account ?? null,
                 })),
             }),
         };

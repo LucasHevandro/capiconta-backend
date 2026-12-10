@@ -134,6 +134,56 @@ describe('Ações', () => {
     });
 });
 
+describe('Proventos e resumo', () => {
+    it('registra provento como receita, soma no ativo e no resumo, e desfaz', async () => {
+        const s = await newSession();
+        const today = new Date().toISOString().slice(0, 10);
+        const fii = await call('post', '/investments', s)
+            .send({ kind: 'REIT', name: 'MXRF11', ticker: 'MXRF11', accountId: s.accountId, date: '2026-01-10', quantity: 650, price: 10 })
+            .expect(201);
+        const id = fii.body.id;
+
+        // FII paga rendimento, não dividendo
+        await call('post', `/investments/${id}/incomes`, s)
+            .send({ kind: 'DIVIDEND', amount: 65, accountId: s.accountId })
+            .expect(400);
+
+        const withIncome = await call('post', `/investments/${id}/incomes`, s)
+            .send({ kind: 'REIT_INCOME', amount: 65, date: today, accountId: s.accountId })
+            .expect(201);
+        expect(withIncome.body.position.incomes).toBe('65.00');
+        expect(withIncome.body.incomes).toEqual([
+            expect.objectContaining({ kind: 'REIT_INCOME', amount: '65.00', date: today, account: expect.objectContaining({ id: s.accountId }) }),
+        ]);
+
+        // Virou receita na categoria Investimentos e não pode ser mexida em Lançamentos
+        const list = await call('get', `/transactions?month=${today.slice(0, 7)}`, s).expect(200);
+        const income = list.body.items.find((t: { description: string }) => t.description === 'Rendimento: MXRF11');
+        expect(income).toMatchObject({ type: 'INCOME', amount: '65.00', isInvestment: true, category: { name: 'Investimentos' } });
+        await call('delete', `/transactions/${income.id}`, s).expect(409);
+
+        const summary = await call('get', '/investments/summary', s).expect(200);
+        expect(summary.body.invested).toBe('6500.00');
+        expect(summary.body.allocation).toEqual([expect.objectContaining({ kind: 'REIT', percent: 100 })]);
+        expect(summary.body.incomes.total12Months).toBe('65.00');
+        expect(summary.body.incomes.byMonth).toHaveLength(12);
+        expect(summary.body.incomes.thisMonth).toEqual([
+            expect.objectContaining({ amount: '65.00', investment: expect.objectContaining({ ticker: 'MXRF11' }) }),
+        ]);
+
+        const undone = await call('delete', `/investments/${id}/incomes/${withIncome.body.incomes[0].id}`, s).expect(200);
+        expect(undone.body.position.incomes).toBe('0.00');
+
+        // Renda fixa não paga provento
+        const cdb = await call('post', '/investments', s)
+            .send({ kind: 'FIXED_INCOME', name: 'CDB', indexer: 'CDI', rate: 100, accountId: s.accountId, amount: 100 })
+            .expect(201);
+        await call('post', `/investments/${cdb.body.id}/incomes`, s)
+            .send({ kind: 'DIVIDEND', amount: 1, accountId: s.accountId })
+            .expect(400);
+    });
+});
+
 describe('Busca de código', () => {
     it('valida o formato antes de consultar; PETR4 funciona até sem token da brapi', async () => {
         const s = await newSession();
