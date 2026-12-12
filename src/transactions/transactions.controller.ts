@@ -43,6 +43,13 @@ export class TransactionsController {
         return this.transactions.findAll(userId, query);
     }
 
+    // Antes de ':id'
+    @Get('suggestions')
+    @ApiOperation({ summary: 'Atalhos e histórico para o lançamento rápido (o que mais se repete)' })
+    suggestions(@CurrentUser('id') userId: string) {
+        return this.transactions.suggestions(userId);
+    }
+
     // Precisa vir antes de ':id' para "summary" não ser lido como id
     @Get('summary')
     @ApiOperation({ summary: 'Entradas, saídas (pagas e a pagar) e resultado do mês' })
