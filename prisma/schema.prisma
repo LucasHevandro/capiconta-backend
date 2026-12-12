@@ -38,6 +38,7 @@ model User {
   pushSubscriptions   PushSubscription[]
   investments         Investment[]
   portfolioSnapshots  PortfolioSnapshot[]
+  portfolioTargets    PortfolioTarget[]
 
   @@map("users")
 }
@@ -531,6 +532,15 @@ enum InvestmentIncomeKind {
   REIT_INCOME // rendimento de FII
 }
 
+/// Classe da carteira ideal. O ativo entra pela classe padrão do tipo, ou pela que a pessoa escolheu.
+enum PortfolioClass {
+  FIXED_INCOME // renda fixa
+  STOCKS // ações e ETFs daqui
+  REIT // fundos imobiliários
+  INTERNATIONAL // BDR, ETF de fora (IVVB11)
+  CRYPTO
+}
+
 /// Um ativo da carteira. Posição, preço médio e resultado saem das operações.
 model Investment {
   id     String         @id @default(uuid())
@@ -545,6 +555,8 @@ model Investment {
   rate         Decimal?            @db.Decimal(9, 4)
   maturityDate DateTime?           @map("maturity_date") @db.Date
   taxExempt    Boolean             @default(false) @map("tax_exempt") // LCI, LCA, CRI, CRA
+
+  portfolioClass PortfolioClass? @map("portfolio_class") // null = classe padrão do tipo
 
   goalId    String?  @map("goal_id") // posição inteira conta para a meta
   archived  Boolean  @default(false)
@@ -644,4 +656,17 @@ model PortfolioSnapshot {
 
   @@id([userId, date])
   @@map("portfolio_snapshots")
+}
+
+/// Carteira ideal: quanto da carteira a pessoa quer em cada classe. As linhas somam 100%.
+model PortfolioTarget {
+  userId    String         @map("user_id")
+  class     PortfolioClass
+  percent   Decimal        @db.Decimal(5, 2)
+  updatedAt DateTime       @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, class])
+  @@map("portfolio_targets")
 }
