@@ -5,6 +5,7 @@ import { EconomicSeries, InvestmentKind } from '../generated/prisma/client';
 import { formatDateOnly, toDateOnly, todayDateOnly } from '../common/month';
 import { fetchSgs, SGS_CODES, sgsWindows } from './bcb';
 import { addDays, type IndexSeries } from './fixed-income';
+import { annualizeDaily } from './rates';
 
 const SERIES = [EconomicSeries.CDI, EconomicSeries.IPCA] as const;
 
@@ -65,6 +66,28 @@ export class EconomicIndexesService implements OnApplicationBootstrap {
         });
         const stale = !last || formatDateOnly(last.date) < addDays(todayDateOnly(), -5);
         if (!first || date < formatDateOnly(first.date) || stale) await this.syncAll(date);
+    }
+
+    /**
+     * Último CDI publicado, ao dia e anualizado, para os simuladores. Sem histórico (ninguém tem
+     * renda fixa ainda) ou com ele parado há dias, busca os últimos 45 dias antes de responder.
+     */
+    async latestCdi(): Promise<{ date: string; daily: number; annual: number } | null> {
+        const lastCdi = () =>
+            this.prisma.economicIndex.findFirst({
+                where: { series: EconomicSeries.CDI },
+                orderBy: { date: 'desc' },
+                select: { date: true, value: true },
+            });
+        const today = todayDateOnly();
+        let last = await lastCdi();
+        if (!last || formatDateOnly(last.date) < addDays(today, -5)) {
+            await this.syncAll(addDays(today, -45));
+            last = await lastCdi();
+        }
+        if (!last) return null;
+        const daily = last.value.toNumber();
+        return { date: formatDateOnly(last.date), daily, annual: annualizeDaily(daily) };
     }
 
     /** Séries a partir de uma data, no formato do cálculo da renda fixa. */

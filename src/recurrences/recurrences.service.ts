@@ -555,8 +555,7 @@ export class RecurrencesService {
      */
     private async expectedAmounts(
         userId: string,
-        recurrences: { id: string; variable: boolean; kind: RecurrenceKind; items: RecurrenceItemRow[] }[],
-    ) {
+        recurrences: { id: string; variable: boolean; kind: RecurrenceKind; taxDependents: number; items: RecurrenceItemRow[] }[],) {
         const expected = new Map<string, Prisma.Decimal>();
         const variableIds = recurrences.filter((r) => r.variable && !isPayslip(r)).map((r) => r.id);
         const variableItemIds = recurrences
