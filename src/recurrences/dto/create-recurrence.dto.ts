@@ -99,4 +99,11 @@ export class CreateRecurrenceDto {
     @ValidateNested({ each: true })
     @Type(() => RecurrenceItemDto)
     items?: RecurrenceItemDto[];
+
+    @ApiPropertyOptional({ example: 1, default: 0, description: 'Holerite: dependentes no IRRF calculado pela tabela' })
+    @IsOptionalNotNull()
+    @IsInt()
+    @Min(0)
+    @Max(20)
+    taxDependents?: number;
 }

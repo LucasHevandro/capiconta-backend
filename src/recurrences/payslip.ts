@@ -1,4 +1,5 @@
 import { roundMoney } from '../common/money';
+import { payslipTaxes } from './tax-tables';
 
 /**
  * Regras do salário com holerite. Funções puras: o service só busca os itens e o
@@ -6,7 +7,18 @@ import { roundMoney } from '../common/money';
  */
 
 export type PayslipItemKind = 'EARNING' | 'DEDUCTION';
-export type PayslipItemMode = 'FIXED' | 'PERCENT' | 'VARIABLE';
+export type PayslipItemMode = 'FIXED' | 'PERCENT' | 'VARIABLE' | 'INSS' | 'IRRF';
+
+/** Descontos que saem da tabela (INSS e IRRF), calculados sobre os proventos do mês. */
+export const TAX_MODES: readonly PayslipItemMode[] = ['INSS', 'IRRF'];
+const isTax = (mode: PayslipItemMode) => TAX_MODES.includes(mode);
+
+/** Contexto do cálculo dos impostos: dependentes no IRRF e o mês da tabela. */
+export interface PayslipTaxOptions {
+    dependents?: number;
+    /** AAAA-MM; sem mês, a tabela do mês atual */
+    month?: string;
+}
 
 export interface PayslipItemRule {
     id: string;
@@ -38,20 +50,35 @@ export function fixedEarnings(items: PayslipItemRule[]) {
  * Valor sugerido de cada item no mês:
  * - FIXED: o valor cadastrado;
  * - PERCENT: o percentual sobre os proventos fixos;
- * - VARIABLE: a média dos últimos holerites; sem histórico, a estimativa (ou zero).
+ * - VARIABLE: a média dos últimos holerites; sem histórico, a estimativa (ou zero);
+ * - INSS e IRRF: a tabela, sobre todos os proventos do mês (fixos e variáveis).
  *
  * averages: média por item (id → valor), calculada pelo service com os últimos 3 holerites.
  */
-export function payslipDefaults(items: PayslipItemRule[], averages: Map<string, number> = new Map()) {
+export function payslipDefaults(
+    items: PayslipItemRule[],
+    averages: Map<string, number> = new Map(),
+    tax: PayslipTaxOptions = {},
+) {
     const base = fixedEarnings(items);
     const result = new Map<string, number>();
 
     for (const item of items) {
+        if (isTax(item.mode)) continue;
         let value: number;
         if (item.mode === 'FIXED') value = item.amount ?? 0;
         else if (item.mode === 'PERCENT') value = base * (item.percent ?? 0);
         else value = averages.get(item.id) ?? item.amount ?? 0;
         result.set(item.id, roundMoney(value));
+    }
+
+    if (items.some((i) => isTax(i.mode))) {
+        const gross = items.filter((i) => i.kind === 'EARNING').reduce((s, i) => s + (result.get(i.id) ?? 0), 0);
+        const taxes = payslipTaxes(roundMoney(gross), tax);
+        for (const item of items) {
+            if (item.mode === 'INSS') result.set(item.id, taxes.inss);
+            if (item.mode === 'IRRF') result.set(item.id, taxes.irrf);
+        }
     }
 
     return result;
@@ -65,8 +92,12 @@ export function payslipTotals(values: PayslipValue[]) {
 }
 
 /** Líquido esperado do mês: o que a previsão e as contas fixas mostram antes de receber. */
-export function payslipExpected(items: PayslipItemRule[], averages: Map<string, number> = new Map()) {
-    const defaults = payslipDefaults(items, averages);
+export function payslipExpected(
+    items: PayslipItemRule[],
+    averages: Map<string, number> = new Map(),
+    tax: PayslipTaxOptions = {},
+) {
+    const defaults = payslipDefaults(items, averages, tax);
     return payslipTotals(items.map((i) => ({ kind: i.kind, amount: defaults.get(i.id) ?? 0 }))).net;
 }
 
@@ -97,7 +128,7 @@ export function payslipAverages(
  * Confere a composição antes de salvar. Devolve a mensagem do primeiro problema, ou null.
  * Itens chegam já com o formato validado pelo DTO; aqui ficam as regras entre campos.
  */
-export function payslipItemsError(items: Omit<PayslipItemRule, 'id'>[]): string | null {
+export function payslipItemsError(items: Omit<PayslipItemRule, 'id'>[], tax: PayslipTaxOptions = {}): string | null {
     if (!items.some((i) => i.kind === 'EARNING')) {
         return 'O holerite precisa de pelo menos um provento (ex.: salário base).';
     }
@@ -111,6 +142,10 @@ export function payslipItemsError(items: Omit<PayslipItemRule, 'id'>[]): string 
                 return `"${item.name}": o percentual precisa estar entre 0% e 100%.`;
             }
         }
+        if (isTax(item.mode)) {
+            if (item.kind === 'EARNING') return `"${item.name}": a tabela do ${item.mode} só vale para descontos.`;
+            if (item.debtId) return `"${item.name}": o ${item.mode} não paga dívida.`;
+        }
         if (item.debtId && item.kind !== 'DEDUCTION') {
             return `"${item.name}": só um desconto pode pagar uma dívida.`;
         }
@@ -119,12 +154,22 @@ export function payslipItemsError(items: Omit<PayslipItemRule, 'id'>[]): string 
         }
     }
 
+    for (const mode of TAX_MODES) {
+        if (items.filter((i) => i.mode === mode).length > 1) {
+            return `Só um desconto pode usar a tabela do ${mode}.`;
+        }
+    }
+
     const debtIds = items.map((i) => i.debtId).filter(Boolean);
     if (new Set(debtIds).size !== debtIds.length) {
         return 'Cada dívida só pode ser paga por um desconto do holerite.';
     }
 
-    const expected = payslipExpected(items.map((i, index) => ({ ...i, id: String(index) })));
+    const expected = payslipExpected(
+        items.map((i, index) => ({ ...i, id: String(index) })),
+        new Map(),
+        tax,
+    );
     if (expected <= 0) {
         return 'Os descontos passam dos proventos: o líquido esperado precisa ser maior que zero.';
     }

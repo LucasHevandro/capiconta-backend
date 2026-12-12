@@ -155,8 +155,12 @@ export class RecurrencesService {
             if (dto.type !== TransactionType.INCOME) {
                 throw new BadRequestException('Salário com holerite precisa ser uma entrada.');
             }
-            items = await this.validateItems(userId, dto.items ?? [], null);
-            amount = payslipExpected(items.map((i, index) => ({ ...i, id: String(index) })));
+            items = await this.validateItems(userId, dto.items ?? [], null, dto.taxDependents ?? 0);
+            amount = payslipExpected(
+                items.map((i, index) => ({ ...i, id: String(index) })),
+                new Map(),
+                { dependents: dto.taxDependents ?? 0 },
+            );
         } else {
             if (dto.items?.length) {
                 throw new BadRequestException('Só o salário com holerite tem proventos e descontos.');
@@ -174,6 +178,7 @@ export class RecurrencesService {
                 amount,
                 // No holerite, o que varia são os itens (cada um com a sua média)
                 variable: kind === RecurrenceKind.PAYSLIP ? false : (dto.variable ?? false),
+                taxDependents: kind === RecurrenceKind.PAYSLIP ? (dto.taxDependents ?? 0) : 0,
                 dayOfMonth: dto.dayOfMonth,
                 startDate,
                 endDate,
@@ -223,9 +228,17 @@ export class RecurrencesService {
         // Holerite: o valor é o líquido esperado, recalculado quando os itens mudam
         let amount = isPayslip(current) ? undefined : dto.amount;
         let items: ItemInput[] | null = null;
+        const taxDependents = isPayslip(current) ? (dto.taxDependents ?? current.taxDependents) : undefined;
         if (isPayslip(current) && dto.items) {
-            items = await this.validateItems(userId, dto.items, current);
-            amount = payslipExpected(items.map((i, index) => ({ ...i, id: i.id ?? `novo-${index}` })));
+            items = await this.validateItems(userId, dto.items, current, taxDependents);
+            amount = payslipExpected(
+                items.map((i, index) => ({ ...i, id: i.id ?? `novo-${index}` })),
+                new Map(),
+                { dependents: taxDependents },
+            );
+        } else if (isPayslip(current) && dto.taxDependents !== undefined) {
+            // Só mudaram os dependentes: o IRRF da tabela muda o líquido esperado
+            amount = payslipExpected(current.items.map(toRule), new Map(), { dependents: taxDependents });
         }
 
         await this.prisma.$transaction(async (tx) => {
@@ -236,6 +249,7 @@ export class RecurrencesService {
                     description: dto.description?.trim(),
                     amount,
                     variable: isPayslip(current) ? undefined : dto.variable,
+                    taxDependents,
                     dayOfMonth: dto.dayOfMonth,
                     startDate,
                     endDate,
@@ -371,7 +385,7 @@ export class RecurrencesService {
             }
         }
 
-        const defaults = payslipDefaults(rules, averages);
+        const defaults = payslipDefaults(rules, averages, { dependents: recurrence.taxDependents, month: dto.month });
         const values = rules.map((rule) => ({
             rule,
             amount: roundMoney(given.get(rule.id) ?? defaults.get(rule.id) ?? 0),
@@ -419,13 +433,18 @@ export class RecurrencesService {
         userId: string,
         input: RecurrenceItemDto[],
         current: RecurrenceWithRelations | null,
+        taxDependents = 0,
     ): Promise<ItemInput[]> {
         const items: ItemInput[] = input.map((i) => ({
             id: i.id,
             kind: i.kind,
             mode: i.mode,
             name: i.name.trim(),
-            amount: i.mode === PayslipItemMode.PERCENT ? null : (i.amount ?? null),
+            // PERCENT e a tabela (INSS/IRRF) não guardam valor: são calculados no mês
+            amount:
+                i.mode === PayslipItemMode.PERCENT || i.mode === PayslipItemMode.INSS || i.mode === PayslipItemMode.IRRF
+                    ? null
+                    : (i.amount ?? null),
             percent:
                 i.mode === PayslipItemMode.PERCENT && i.percent != null
                     ? new Prisma.Decimal(i.percent).dividedBy(HUNDRED).toNumber()
@@ -433,7 +452,7 @@ export class RecurrencesService {
             debtId: i.debtId ?? null,
         }));
 
-        const error = payslipItemsError(items);
+        const error = payslipItemsError(items, { dependents: taxDependents });
         if (error) throw new BadRequestException(error);
 
         const currentIds = new Set(current?.items.map((i) => i.id) ?? []);
@@ -578,7 +597,9 @@ export class RecurrencesService {
         );
         for (const r of recurrences.filter(isPayslip)) {
             const rules = r.items.map(toRule);
-            if (rules.length) expected.set(r.id, new Prisma.Decimal(payslipExpected(rules, averages)));
+            if (rules.length) {
+                expected.set(r.id, new Prisma.Decimal(payslipExpected(rules, averages, { dependents: r.taxDependents })));
+            }
         }
 
         return { expected, averages };
@@ -635,7 +656,9 @@ export class RecurrencesService {
             const dueDate = dueDateFor(month, r.dayOfMonth);
             const expectedAmount = expected.get(r.id) ?? r.amount;
             const payslip = isPayslip(r);
-            const suggested = payslip ? payslipDefaults(r.items.map(toRule), averages) : null;
+            const suggested = payslip
+                ? payslipDefaults(r.items.map(toRule), averages, { dependents: r.taxDependents, month })
+                : null;
 
             const status: OccurrenceStatus | null = !applies
                 ? null
@@ -652,6 +675,7 @@ export class RecurrencesService {
                 description: r.description,
                 amount: r.amount.toFixed(2),
                 variable: r.variable,
+                taxDependents: r.taxDependents,
                 expectedAmount: expectedAmount.toFixed(2),
                 dayOfMonth: r.dayOfMonth,
                 startDate: formatDateOnly(r.startDate),
