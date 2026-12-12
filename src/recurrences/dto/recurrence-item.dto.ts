@@ -23,8 +23,8 @@ export class RecurrenceItemDto {
     @IsEnum(PayslipItemKind, { message: 'kind deve ser EARNING ou DEDUCTION' })
     kind: PayslipItemKind;
 
-    @ApiProperty({ enum: PayslipItemMode })
-    @IsEnum(PayslipItemMode, { message: 'mode deve ser FIXED, PERCENT ou VARIABLE' })
+    @ApiProperty({ enum: PayslipItemMode, description: 'INSS e IRRF: desconto calculado pela tabela sobre os proventos do mês' })
+    @IsEnum(PayslipItemMode, { message: 'mode deve ser FIXED, PERCENT, VARIABLE, INSS ou IRRF' })
     mode: PayslipItemMode;
 
     @ApiProperty({ example: 'Plano de saúde' })

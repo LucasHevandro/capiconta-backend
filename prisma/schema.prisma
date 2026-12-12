@@ -244,6 +244,7 @@ model Recurrence {
   amount      Decimal         @db.Decimal(14, 2)
   variable    Boolean         @default(false) // valor varia (energia): previsão usa média
   kind        RecurrenceKind  @default(SIMPLE) // PAYSLIP: amount = líquido esperado ao salvar
+  taxDependents Int           @default(0) @map("tax_dependents") // holerite: dependentes no IRRF da tabela
   dayOfMonth  Int             @map("day_of_month") // 1–31; meses curtos caem no último dia
   startDate   DateTime        @map("start_date") @db.Date
   endDate     DateTime?       @map("end_date") @db.Date
@@ -274,6 +275,8 @@ enum PayslipItemMode {
   FIXED // mesmo valor todo mês
   PERCENT // % dos proventos fixos (vale-transporte)
   VARIABLE // informado no mês; a previsão usa a média dos últimos holerites
+  INSS // tabela do INSS sobre os proventos do mês
+  IRRF // tabela do IRRF (com dependentes e redutor) sobre os proventos do mês
 }
 
 /// Composição do salário: o que se repete todo mês

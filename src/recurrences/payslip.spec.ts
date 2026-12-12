@@ -122,3 +122,50 @@ describe('payslipItemsError', () => {
         expect(payslipItemsError(list)).toContain(message);
     });
 });
+describe('INSS e IRRF pela tabela', () => {
+    const taxed: PayslipItemRule[] = [
+        { id: 'base', kind: 'EARNING', mode: 'FIXED', name: 'Salário base', amount: 8000, percent: null },
+        { id: 'extra', kind: 'EARNING', mode: 'VARIABLE', name: 'Horas extras', amount: 2000, percent: null },
+        { id: 'vt', kind: 'DEDUCTION', mode: 'PERCENT', name: 'Vale-transporte', amount: null, percent: 0.06 },
+        { id: 'inss', kind: 'DEDUCTION', mode: 'INSS', name: 'INSS', amount: null, percent: null },
+        { id: 'irrf', kind: 'DEDUCTION', mode: 'IRRF', name: 'IRRF', amount: null, percent: null },
+    ];
+
+    it('calcula sobre todos os proventos do mês (fixos e variáveis)', () => {
+        const defaults = payslipDefaults(taxed, new Map(), { month: '2026-05' });
+        // bruto 10.000: INSS no teto, IRRF sem redutor
+        expect(defaults.get('inss')).toBe(988.09);
+        expect(defaults.get('irrf')).toBe(1569.55);
+        // o percentual continua sobre os proventos fixos
+        expect(defaults.get('vt')).toBe(480);
+    });
+
+    it('a média do variável muda a base dos impostos', () => {
+        const defaults = payslipDefaults(taxed, new Map([['extra', 0]]), { month: '2026-05' });
+        expect(defaults.get('inss')).toBe(921.51);
+        expect(defaults.get('irrf')).toBe(1037.85);
+    });
+
+    it('dependentes reduzem o IRRF', () => {
+        const defaults = payslipDefaults(taxed, new Map([['extra', 0]]), { month: '2026-05', dependents: 2 });
+        expect(defaults.get('irrf')).toBe(933.58);
+    });
+
+    it('entra no líquido esperado', () => {
+        // 10.000 − 480 − 988,09 − 1.569,55
+        expect(payslipExpected(taxed, new Map(), { month: '2026-05' })).toBe(6962.36);
+    });
+
+    it.each([
+        ['tabela em provento', { kind: 'EARNING' as const, mode: 'INSS' as const }, 'só vale para descontos'],
+        ['tabela pagando dívida', { kind: 'DEDUCTION' as const, mode: 'IRRF' as const, debtId: 'debt-1' }, 'não paga dívida'],
+        ['duas linhas de INSS', { kind: 'DEDUCTION' as const, mode: 'INSS' as const }, 'Só um desconto pode usar a tabela do INSS'],
+    ])('%s', (_case, over, message) => {
+        const list = taxed.map(({ id: _id, ...rest }) => rest);
+        expect(payslipItemsError([...list, { name: 'Outro', amount: null, percent: null, ...over }])).toContain(message);
+    });
+
+    it('composição com tabela é válida', () => {
+        expect(payslipItemsError(taxed.map(({ id: _id, ...rest }) => rest))).toBeNull();
+    });
+});

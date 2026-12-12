@@ -23,6 +23,8 @@ import { CreateIncomeDto } from './dto/create-income.dto';
 import { PortfolioService } from './portfolio.service';
 import { PerformanceService } from './performance.service';
 import { PerformanceQueryDto } from './dto/performance-query.dto';
+import { EconomicIndexesService } from './economic-indexes.service';
+import { POUPANCA_MONTHLY, poupancaAnnual } from './rates';
 
 @ApiTags('Investimentos')
 @ApiBearerAuth()
@@ -32,6 +34,7 @@ export class InvestmentsController {
         private investments: InvestmentsService,
         private portfolio: PortfolioService,
         private performance: PerformanceService,
+        private indexes: EconomicIndexesService,
     ) { }
 
     @Get()
@@ -51,6 +54,17 @@ export class InvestmentsController {
     @ApiOperation({ summary: 'Rentabilidade acumulada da carteira contra o CDI (das fotos diárias)' })
     performanceChart(@CurrentUser('id') userId: string, @Query() query: PerformanceQueryDto) {
         return this.performance.performance(userId, query.period);
+    }
+
+    @Get('rates')
+    @ApiOperation({ summary: 'Taxas de referência dos simuladores: CDI de hoje (anualizado) e poupança' })
+    async rates() {
+        const cdi = await this.indexes.latestCdi();
+        return {
+            // null se o Banco Central estiver fora e não houver nada guardado
+            cdi: cdi && { date: cdi.date, annual: cdi.annual.toFixed(2) },
+            poupanca: { monthly: POUPANCA_MONTHLY.toFixed(2), annual: poupancaAnnual().toFixed(2), plusTr: true },
+        };
     }
 
     @Get('lookup')
