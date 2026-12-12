@@ -21,6 +21,7 @@ import {
     shiftDate,
     shiftMonth,
     toDateOnly,
+    todayDateOnly,
 } from '../common/month';
 import { cardCycle, invoiceMonthFor } from '../cards/invoice';
 import { CreateTransactionDto } from './dto/create-transaction.dto';
@@ -29,6 +30,7 @@ import { ListTransactionsQueryDto } from './dto/list-transactions-query.dto';
 import type { TransactionScope } from './dto/transaction-scope-query.dto';
 import { formatMoney, toCents } from '../common/money';
 import { payslipTotals } from '../recurrences/payslip';
+import { pickShortcuts, rankSuggestions } from './suggestions';
 
 const ZERO = new Prisma.Decimal(0);
 
@@ -129,6 +131,65 @@ export class TransactionsService {
             limit,
             total,
             items: items.map((t) => this.toResponse(t)),
+        };
+    }
+
+    // ─── Sugestões (lançamento rápido) ──────────────────────────────────────
+    /**
+     * O que a pessoa mais lança à mão nos últimos 4 meses: atalhos de um toque e a lista que a
+     * tela usa para preencher categoria e conta pela descrição. Ficam de fora os lançamentos que o
+     * app gera sozinho (contas fixas, parcelas seguintes, dívidas, metas e investimentos) e os de
+     * contas ou categorias arquivadas.
+     */
+    async suggestions(userId: string) {
+        const today = todayDateOnly();
+        const rows = await this.prisma.transaction.findMany({
+            where: {
+                userId,
+                date: { gte: toDateOnly(shiftDate(today, -4)), lte: toDateOnly(today) }, // shiftDate anda em meses
+                recurrenceId: null,
+                OR: [{ installmentNumber: null }, { installmentNumber: 1 }],
+                debtPayment: { is: null },
+                goalContribution: { is: null },
+                investmentOperation: { is: null },
+                investmentIncome: { is: null },
+                account: { archived: false },
+                AND: [
+                    { OR: [{ categoryId: null }, { category: { archived: false } }] },
+                    { OR: [{ destinationAccountId: null }, { destinationAccount: { archived: false } }] },
+                ],
+            },
+            select: {
+                type: true,
+                description: true,
+                categoryId: true,
+                accountId: true,
+                destinationAccountId: true,
+                amount: true,
+                installmentTotal: true,
+                date: true,
+            },
+            orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
+            take: 3000,
+        });
+
+        const ranked = rankSuggestions(
+            rows.map((r) => ({
+                type: r.type,
+                description: r.description,
+                categoryId: r.categoryId,
+                accountId: r.accountId,
+                destinationAccountId: r.destinationAccountId,
+                // Parcelada: o valor da compra inteira, que é o que a pessoa digita
+                amount: r.amount.toNumber() * (r.installmentTotal ?? 1),
+                date: formatDateOnly(r.date),
+            })),
+            today,
+        );
+        const toResponse = (s: (typeof ranked)[number]) => ({ ...s, amount: formatMoney(s.amount) });
+        return {
+            shortcuts: pickShortcuts(ranked).map(toResponse),
+            history: ranked.slice(0, 150).map(toResponse),
         };
     }
 
