@@ -9,6 +9,7 @@ import {
     ParseUUIDPipe,
     Patch,
     Post,
+    Put,
     Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiConflictResponse, ApiNotFoundResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -23,6 +24,7 @@ import { CreateIncomeDto } from './dto/create-income.dto';
 import { PortfolioService } from './portfolio.service';
 import { PerformanceService } from './performance.service';
 import { PerformanceQueryDto } from './dto/performance-query.dto';
+import { UpdateTargetsDto } from './dto/update-targets.dto';
 import { EconomicIndexesService } from './economic-indexes.service';
 import { POUPANCA_MONTHLY, poupancaAnnual } from './rates';
 
@@ -48,6 +50,12 @@ export class InvestmentsController {
     @ApiOperation({ summary: 'Resumo da carteira: total, alocação por tipo e proventos de 12 meses' })
     summary(@CurrentUser('id') userId: string) {
         return this.portfolio.summary(userId);
+    }
+
+    @Put('targets')
+    @ApiOperation({ summary: 'Definir a carteira ideal: percentual de cada classe (soma 100; vazia apaga)' })
+    updateTargets(@CurrentUser('id') userId: string, @Body() dto: UpdateTargetsDto) {
+        return this.portfolio.updateTargets(userId, dto);
     }
 
     @Get('performance')

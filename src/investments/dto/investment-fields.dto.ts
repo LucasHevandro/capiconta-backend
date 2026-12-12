@@ -12,7 +12,7 @@ import {
     MaxLength,
     MinLength,
 } from 'class-validator';
-import { FixedIncomeIndexer } from '../../generated/prisma/client';
+import { FixedIncomeIndexer, PortfolioClass } from '../../generated/prisma/client';
 import { DATE_REGEX } from '../../common/month';
 import { IsOptionalNotNull } from '../../common/validators/is-optional-not-null';
 
@@ -55,6 +55,14 @@ export class InvestmentFieldsDto {
     @IsOptionalNotNull()
     @IsBoolean()
     taxExempt?: boolean;
+
+    @ApiPropertyOptional({
+        enum: PortfolioClass,
+        description: 'Classe na carteira ideal. null volta para a classe padrão do tipo',
+    })
+    @IsOptional()
+    @IsEnum(PortfolioClass)
+    portfolioClass?: PortfolioClass | null;
 
     @ApiPropertyOptional({ description: 'Meta para a qual a posição inteira conta' })
     @IsOptional()

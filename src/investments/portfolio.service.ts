@@ -14,6 +14,8 @@ import { AccountsService } from '../accounts/accounts.service';
 import { InvestmentsService } from './investments.service';
 import { allocation, incomesByMonth } from './incomes-summary';
 import { CreateIncomeDto } from './dto/create-income.dto';
+import { UpdateTargetsDto } from './dto/update-targets.dto';
+import { classAllocation, PortfolioClassName, targetsError } from './portfolio-classes';
 
 const INCOME_CATEGORY = { name: 'Investimentos', kind: CategoryKind.INCOME, color: '#0F8F7A' };
 
@@ -110,19 +112,20 @@ export class PortfolioService {
     // ─── Resumo ─────────────────────────────────────────────────────────────
     async summary(userId: string) {
         const thisMonth = currentMonth();
-        const [investments, incomes] = await Promise.all([
+        const [investments, incomes, targets] = await Promise.all([
             this.investments.findAll(userId),
             this.prisma.investmentIncome.findMany({
                 where: { investment: { userId }, date: { gte: monthRange(shiftMonth(thisMonth, -11)).start } },
                 include: { investment: { select: { id: true, name: true, ticker: true, kind: true } } },
                 orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
             }),
+            this.targets(userId),
         ]);
 
         let invested = 0;
         let value = 0;
         let withoutQuote = 0;
-        const items: { kind: string; value: number }[] = [];
+        const items: { kind: string; class: PortfolioClassName; value: number }[] = [];
         for (const i of investments) {
             const cost = Number(i.position.invested);
             // Sem cotação ainda: conta pelo custo, para o total não sumir
@@ -130,7 +133,7 @@ export class PortfolioService {
             if (i.position.value === null && cost > 0) withoutQuote += 1;
             invested += cost;
             value += current;
-            items.push({ kind: i.kind, value: current });
+            items.push({ kind: i.kind, class: i.portfolioClass, value: current });
         }
 
         const incomeList = incomes.map((r) => ({ date: formatDateOnly(r.date), amount: r.amount.toNumber() }));
@@ -144,6 +147,8 @@ export class PortfolioService {
             gainPercent: invested > 0 ? Math.round(((value - invested) / invested) * 10000) / 100 : null,
             withoutQuote,
             allocation: allocation(items, KIND_ORDER).map((a) => ({ ...a, value: formatMoney(a.value) })),
+            // Carteira ideal: as cinco classes com o atual e a meta (null = sem carteira ideal)
+            classes: classAllocation(items, targets).map((c) => ({ ...c, value: formatMoney(c.value) })),
             incomes: {
                 total12Months: formatMoney(byMonth.total),
                 monthlyAverage: formatMoney(byMonth.monthlyAverage),
@@ -159,6 +164,27 @@ export class PortfolioService {
                     })),
             },
         };
+    }
+
+    // ─── Carteira ideal ─────────────────────────────────────────────────────
+    async updateTargets(userId: string, dto: UpdateTargetsDto) {
+        // Classe com 0% não precisa de linha
+        const targets = dto.targets.filter((t) => t.percent > 0);
+        const error = targetsError(dto.targets);
+        if (error) throw new BadRequestException(error);
+
+        await this.prisma.$transaction([
+            this.prisma.portfolioTarget.deleteMany({ where: { userId } }),
+            this.prisma.portfolioTarget.createMany({
+                data: targets.map((t) => ({ userId, class: t.class, percent: t.percent })),
+            }),
+        ]);
+        return { targets: await this.targets(userId) };
+    }
+
+    private async targets(userId: string) {
+        const rows = await this.prisma.portfolioTarget.findMany({ where: { userId } });
+        return rows.map((r) => ({ class: r.class as PortfolioClassName, percent: r.percent.toNumber() }));
     }
 
     /** Categoria de receita "Investimentos": criada no primeiro provento. */

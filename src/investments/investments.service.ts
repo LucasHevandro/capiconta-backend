@@ -34,6 +34,7 @@ import { CreateInvestmentDto } from './dto/create-investment.dto';
 import { UpdateInvestmentDto } from './dto/update-investment.dto';
 import { CreateOperationDto } from './dto/create-operation.dto';
 import { LookupQueryDto } from './dto/lookup-query.dto';
+import { effectivePortfolioClass, storedPortfolioClass } from './portfolio-classes';
 
 const NAME_SELECT = { select: { id: true, name: true } } as const;
 
@@ -231,6 +232,7 @@ export class InvestmentsService {
                     rate: fixed ? dto.rate : null,
                     maturityDate: fixed && dto.maturityDate ? toDateOnly(dto.maturityDate) : null,
                     taxExempt: fixed ? (dto.taxExempt ?? false) : false,
+                    portfolioClass: storedPortfolioClass(dto.kind, ticker, dto.portfolioClass ?? null),
                     goalId,
                     notes: dto.notes?.trim() || null,
                 },
@@ -279,6 +281,10 @@ export class InvestmentsService {
                 maturityDate:
                     dto.maturityDate === undefined ? undefined : dto.maturityDate ? toDateOnly(dto.maturityDate) : null,
                 taxExempt: dto.taxExempt,
+                portfolioClass:
+                    dto.portfolioClass === undefined
+                        ? undefined
+                        : storedPortfolioClass(investment.kind, investment.ticker, dto.portfolioClass),
                 goalId,
                 notes: dto.notes === undefined ? undefined : dto.notes?.trim() || null,
                 archived: dto.archived,
@@ -589,6 +595,7 @@ export class InvestmentsService {
             rate: investment.rate?.toString() ?? null,
             maturityDate: investment.maturityDate ? formatDateOnly(investment.maturityDate) : null,
             taxExempt: investment.taxExempt,
+            portfolioClass: effectivePortfolioClass(investment),
             goal: investment.goal,
             archived: investment.archived,
             notes: investment.notes,
