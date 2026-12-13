@@ -1,3 +1,5 @@
+// Primeiro de tudo: o Sentry precisa carregar antes dos outros módulos
+import './instrument';
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';

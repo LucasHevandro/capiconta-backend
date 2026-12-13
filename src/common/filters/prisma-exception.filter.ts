@@ -1,3 +1,4 @@
+import * as Sentry from '@sentry/nestjs';
 import { ArgumentsHost, Catch, ExceptionFilter, HttpStatus, Logger } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { Prisma } from '../../generated/prisma/client';
@@ -35,6 +36,8 @@ export class PrismaExceptionFilter implements ExceptionFilter {
         }
 
         this.logger.error(`${exception.code} em ${where}`, exception.stack);
+        // Este filtro responde o erro, então o Sentry não o veria: o código inesperado vai para lá
+        Sentry.captureException(exception);
         return this.reply(response, HttpStatus.INTERNAL_SERVER_ERROR, 'Erro interno no servidor.');
     }
 
