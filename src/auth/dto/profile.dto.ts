@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
+    IsBoolean,
     IsEmail,
     IsInt,
     IsNotEmpty,
@@ -27,6 +28,11 @@ export class UpdateProfileDto {
     @Min(1)
     @Max(28)
     salaryDay?: number | null;
+
+    @ApiPropertyOptional({ description: 'Receber o resumo do mês por e-mail e notificação' })
+    @IsOptional()
+    @IsBoolean()
+    monthlySummary?: boolean;
 }
 
 export class ChangePasswordDto {

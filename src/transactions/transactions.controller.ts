@@ -18,9 +18,11 @@ import {
     ApiOperation,
     ApiTags,
 } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { TransactionsService } from './transactions.service';
 import { CreateTransactionDto } from './dto/create-transaction.dto';
+import { ImportTransactionsDto } from './dto/import-transactions.dto';
 import { UpdateTransactionDto } from './dto/update-transaction.dto';
 import {
     ListTransactionsQueryDto,
@@ -74,6 +76,13 @@ export class TransactionsController {
         @Body() dto: CreateTransactionDto,
     ) {
         return this.transactions.create(userId, dto);
+    }
+
+    @Post('import')
+    @Throttle({ default: { limit: 10, ttl: 60_000 } })
+    @ApiOperation({ summary: 'Importar extrato revisado (até 500 linhas); o que já existe na conta é pulado' })
+    importStatement(@CurrentUser('id') userId: string, @Body() dto: ImportTransactionsDto) {
+        return this.transactions.importStatement(userId, dto);
     }
 
     @Patch(':id')

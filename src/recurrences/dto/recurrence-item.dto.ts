@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
+    IsBoolean,
     IsEnum,
     IsNumber,
     IsOptional,
@@ -51,6 +52,11 @@ export class RecurrenceItemDto {
     @IsOptional()
     @IsUUID()
     debtId?: string | null;
+
+    @ApiPropertyOptional({ description: 'Provento fora da base do INSS e do IRRF (auxílio, reembolso, diária)' })
+    @IsOptional()
+    @IsBoolean()
+    taxFree?: boolean;
 }
 
 /** Valor de um item no holerite do mês, ao receber. */

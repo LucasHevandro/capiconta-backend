@@ -31,6 +31,8 @@ import type { TransactionScope } from './dto/transaction-scope-query.dto';
 import { formatMoney, toCents } from '../common/money';
 import { payslipTotals } from '../recurrences/payslip';
 import { pickShortcuts, rankSuggestions } from './suggestions';
+import { importPlan } from './statement-import';
+import { ImportTransactionsDto } from './dto/import-transactions.dto';
 
 const ZERO = new Prisma.Decimal(0);
 
@@ -313,6 +315,53 @@ export class TransactionsService {
         }
         const created = await this.prisma.$transaction(operations);
         return this.toResponse(created[0]);
+    }
+
+    /**
+     * Importa um extrato já revisado: cada linha vira um lançamento pago, pela mesma regra do
+     * lançamento manual (fatura do cartão, categoria do tipo certo). O que já existe na conta não
+     * entra de novo. Uma linha recusada não impede as outras; volta com o motivo.
+     */
+    async importStatement(userId: string, dto: ImportTransactionsDto) {
+        const dates = dto.rows.map((r) => r.date).sort();
+        const existing = await this.prisma.transaction.findMany({
+            where: {
+                userId,
+                accountId: dto.accountId,
+                date: { gte: toDateOnly(dates[0]), lte: toDateOnly(dates[dates.length - 1]) },
+            },
+            select: { date: true, type: true, amount: true, description: true },
+        });
+        const plan = importPlan(
+            existing.map((e) => ({
+                date: e.date.toISOString().slice(0, 10),
+                type: e.type,
+                amount: e.amount.toNumber(),
+                description: e.description,
+            })),
+            dto.rows,
+        );
+
+        let created = 0;
+        const failed: { index: number; message: string }[] = [];
+        for (const [index, row] of dto.rows.entries()) {
+            if (!plan[index]) continue;
+            try {
+                await this.create(userId, {
+                    type: row.type === 'INCOME' ? TransactionType.INCOME : TransactionType.EXPENSE,
+                    amount: row.amount,
+                    description: row.description,
+                    date: row.date,
+                    accountId: dto.accountId,
+                    categoryId: row.categoryId,
+                    paid: true,
+                });
+                created++;
+            } catch (error) {
+                failed.push({ index, message: (error as Error).message });
+            }
+        }
+        return { created, skipped: plan.filter((keep) => !keep).length, failed };
     }
 
     async update(userId: string, id: string, dto: UpdateTransactionDto, scope: TransactionScope = 'one') {

@@ -30,6 +30,8 @@ export interface PayslipItemRule {
     /** PERCENT: fração dos proventos fixos (0.06 = 6%) */
     percent: number | null;
     debtId?: string | null;
+    /** Provento que não entra na base do INSS e do IRRF (auxílio, reembolso, diária) */
+    taxFree?: boolean;
 }
 
 export interface PayslipValue {
@@ -51,7 +53,7 @@ export function fixedEarnings(items: PayslipItemRule[]) {
  * - FIXED: o valor cadastrado;
  * - PERCENT: o percentual sobre os proventos fixos;
  * - VARIABLE: a média dos últimos holerites; sem histórico, a estimativa (ou zero);
- * - INSS e IRRF: a tabela, sobre todos os proventos do mês (fixos e variáveis).
+ * - INSS e IRRF: a tabela, sobre os proventos do mês (fixos e variáveis), menos os isentos.
  *
  * averages: média por item (id → valor), calculada pelo service com os últimos 3 holerites.
  */
@@ -73,7 +75,9 @@ export function payslipDefaults(
     }
 
     if (items.some((i) => isTax(i.mode))) {
-        const gross = items.filter((i) => i.kind === 'EARNING').reduce((s, i) => s + (result.get(i.id) ?? 0), 0);
+        const gross = items
+            .filter((i) => i.kind === 'EARNING' && !i.taxFree)
+            .reduce((s, i) => s + (result.get(i.id) ?? 0), 0);
         const taxes = payslipTaxes(roundMoney(gross), tax);
         for (const item of items) {
             if (item.mode === 'INSS') result.set(item.id, taxes.inss);
@@ -145,6 +149,9 @@ export function payslipItemsError(items: Omit<PayslipItemRule, 'id'>[], tax: Pay
         if (isTax(item.mode)) {
             if (item.kind === 'EARNING') return `"${item.name}": a tabela do ${item.mode} só vale para descontos.`;
             if (item.debtId) return `"${item.name}": o ${item.mode} não paga dívida.`;
+        }
+        if (item.taxFree && item.kind !== 'EARNING') {
+            return `"${item.name}": só um provento pode ficar fora da base do INSS e do IRRF.`;
         }
         if (item.debtId && item.kind !== 'DEDUCTION') {
             return `"${item.name}": só um desconto pode pagar uma dívida.`;

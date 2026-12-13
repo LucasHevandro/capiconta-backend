@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { EmailService } from '../email/email.service';
 import { AuthService } from './auth.service';
 import { ChangeEmailDto, ChangePasswordDto, ConfirmIdentityDto, UpdateProfileDto } from './dto/profile.dto';
+import { cleanForExport, EXPORT_VERSION } from './data-export';
 
 /** O link de troca de e-mail vale por 1 hora */
 const EMAIL_TOKEN_TTL_MS = 60 * 60 * 1000;
@@ -28,7 +29,7 @@ export class ProfileService {
     async update(userId: string, dto: UpdateProfileDto) {
         await this.prisma.user.update({
             where: { id: userId },
-            data: { name: dto.name?.trim(), salaryDay: dto.salaryDay },
+            data: { name: dto.name?.trim(), salaryDay: dto.salaryDay, monthlySummary: dto.monthlySummary },
         });
         return this.auth.me(userId);
     }
@@ -125,6 +126,70 @@ export class ProfileService {
             where: { userId, familyId: { not: current.familyId } },
         });
         return { revoked: count };
+    }
+
+    /**
+     * Tudo o que a pessoa registrou, num JSON só (portabilidade, LGPD art. 18).
+     * Fica de fora o que é segredo ou só técnico: hash da senha, tokens de sessão e de
+     * e-mail, endereços de notificação e o id interno do Google.
+     */
+    async exportData(userId: string) {
+        const where = { userId };
+        const [user, accounts, categories, transactions, recurrences, budgets, goals, debts, investments, targets, snapshots] =
+            await Promise.all([
+                this.prisma.user.findUniqueOrThrow({
+                    where: { id: userId },
+                    select: {
+                        name: true,
+                        email: true,
+                        avatarUrl: true,
+                        salaryDay: true,
+                        createdAt: true,
+                        googleId: true,
+                        passwordHash: true,
+                    },
+                }),
+                this.prisma.account.findMany({ where, orderBy: { createdAt: 'asc' } }),
+                this.prisma.category.findMany({ where, orderBy: { createdAt: 'asc' } }),
+                this.prisma.transaction.findMany({
+                    where,
+                    orderBy: [{ date: 'asc' }, { createdAt: 'asc' }],
+                    include: { payslipLines: true },
+                }),
+                this.prisma.recurrence.findMany({ where, orderBy: { createdAt: 'asc' }, include: { items: true } }),
+                this.prisma.budget.findMany({ where, orderBy: { createdAt: 'asc' } }),
+                this.prisma.goal.findMany({ where, orderBy: { createdAt: 'asc' }, include: { contributions: true } }),
+                this.prisma.debt.findMany({
+                    where,
+                    orderBy: { createdAt: 'asc' },
+                    include: { installments: true, payments: true },
+                }),
+                this.prisma.investment.findMany({
+                    where,
+                    orderBy: { createdAt: 'asc' },
+                    include: { operations: true, incomes: true },
+                }),
+                this.prisma.portfolioTarget.findMany({ where }),
+                this.prisma.portfolioSnapshot.findMany({ where, orderBy: { date: 'asc' } }),
+            ]);
+
+        const { googleId, passwordHash, ...profile } = user;
+        return cleanForExport({
+            app: 'Capiconta',
+            version: EXPORT_VERSION,
+            exportedAt: new Date(),
+            profile: { ...profile, signInWithGoogle: googleId !== null, hasPassword: passwordHash !== null },
+            accounts,
+            categories,
+            transactions,
+            recurrences,
+            budgets,
+            goals,
+            debts,
+            investments,
+            portfolioTargets: targets,
+            portfolioSnapshots: snapshots,
+        });
     }
 
     /**

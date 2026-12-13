@@ -168,4 +168,23 @@ describe('INSS e IRRF pela tabela', () => {
     it('composição com tabela é válida', () => {
         expect(payslipItemsError(taxed.map(({ id: _id, ...rest }) => rest))).toBeNull();
     });
+
+    it('provento isento fica fora da base do INSS e do IRRF', () => {
+        const withAid: PayslipItemRule[] = [
+            ...taxed,
+            { id: 'aux', kind: 'EARNING', mode: 'FIXED', name: 'Auxílio home office', amount: 500, percent: null, taxFree: true },
+        ];
+        const defaults = payslipDefaults(withAid, new Map(), { month: '2026-05' });
+        // mesma base de 10.000 do primeiro caso: o auxílio não mexe nos impostos
+        expect(defaults.get('inss')).toBe(988.09);
+        expect(defaults.get('irrf')).toBe(1569.55);
+        // mas entra no líquido (10.500 − VT 510 sobre os fixos − 988,09 − 1.569,55)
+        expect(payslipExpected(withAid, new Map(), { month: '2026-05' })).toBe(7432.36);
+    });
+
+    it('isenção só vale para provento', () => {
+        const list = taxed.map(({ id: _id, ...rest }) => rest);
+        const bad = { kind: 'DEDUCTION' as const, mode: 'FIXED' as const, name: 'Plano', amount: 100, percent: null, taxFree: true };
+        expect(payslipItemsError([...list, bad])).toContain('só um provento pode ficar fora da base');
+    });
 });
