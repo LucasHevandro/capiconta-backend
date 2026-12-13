@@ -7,6 +7,7 @@ export class EmailService {
     private readonly logger = new Logger(EmailService.name);
     private readonly resend: Resend | null = null;
     private readonly from: string;
+    private readonly replyTo: string | undefined;
     private readonly frontendUrl: string;
     private readonly isProduction: boolean;
 
@@ -17,6 +18,7 @@ export class EmailService {
             'EMAIL_FROM',
             'Capiconta <onboarding@resend.dev>',
         );
+        this.replyTo = config.get<string>('EMAIL_REPLY_TO') || undefined;
         this.frontendUrl = config.get<string>(
             'FRONTEND_URL',
             'http://localhost:3000',
@@ -88,6 +90,7 @@ export class EmailService {
         try {
             const { error } = await this.resend.emails.send({
                 from: this.from,
+                ...(this.replyTo && { replyTo: this.replyTo }),
                 to,
                 subject,
                 html,

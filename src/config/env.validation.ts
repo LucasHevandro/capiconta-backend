@@ -15,6 +15,8 @@ export interface Env {
     GOOGLE_CLIENT_ID?: string;
     RESEND_API_KEY?: string;
     EMAIL_FROM: string;
+    /** Para onde vão as respostas aos e-mails do app (ex.: contato@…). Sem ele, para o remetente */
+    EMAIL_REPLY_TO?: string;
     /** Notificações push: as três juntas, ou nenhuma (push desligado) */
     VAPID_PUBLIC_KEY?: string;
     VAPID_PRIVATE_KEY?: string;
@@ -125,6 +127,7 @@ export function validateEnv(raw: Record<string, unknown>): Env {
         GOOGLE_CLIENT_ID: read('GOOGLE_CLIENT_ID'),
         RESEND_API_KEY: read('RESEND_API_KEY'),
         EMAIL_FROM: read('EMAIL_FROM') ?? 'Capiconta <onboarding@resend.dev>',
+        EMAIL_REPLY_TO: read('EMAIL_REPLY_TO'),
         VAPID_PUBLIC_KEY: vapidPublic,
         VAPID_PRIVATE_KEY: vapidPrivate,
         VAPID_SUBJECT: vapidSubject,
