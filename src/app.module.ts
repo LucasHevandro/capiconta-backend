@@ -20,6 +20,7 @@ import { OverviewModule } from './overview/overview.module';
 import { HealthModule } from './health/health.module';
 import { RemindersModule } from './reminders/reminders.module';
 import { InvestmentsModule } from './investments/investments.module';
+import { ReportsModule } from './reports/reports.module';
 import { PrismaExceptionFilter } from './common/filters/prisma-exception.filter';
 import { validateEnv } from './config/env.validation';
 import { JwtGuard } from './auth/guards/jwt.guard';
@@ -46,6 +47,7 @@ import { JwtGuard } from './auth/guards/jwt.guard';
     HealthModule,
     RemindersModule,
     InvestmentsModule,
+    ReportsModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },
