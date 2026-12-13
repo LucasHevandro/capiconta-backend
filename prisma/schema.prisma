@@ -290,6 +290,7 @@ model RecurrenceItem {
   amount       Decimal?        @db.Decimal(14, 2) // FIXED: o valor; VARIABLE: estimativa até haver holerites
   percent      Decimal?        @db.Decimal(7, 4) // PERCENT: 0.0600 = 6% dos proventos fixos
   debtId       String?         @map("debt_id") // desconto em folha que paga esta dívida (consignado)
+  taxFree      Boolean         @default(false) @map("tax_free") // provento fora da base do INSS e do IRRF (auxílio, reembolso)
   sortOrder    Int             @default(0) @map("sort_order")
 
   recurrence Recurrence    @relation(fields: [recurrenceId], references: [id], onDelete: Cascade)

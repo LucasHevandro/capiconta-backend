@@ -21,7 +21,11 @@ async function bootstrap() {
   app.use(helmet());
 
   app.enableCors({
-    origin: config.get<string>('FRONTEND_URL', 'http://localhost:3000'),
+    // O FRONTEND_URL e, se houver, os endereços extras do CORS_ORIGINS
+    origin: [
+      config.get<string>('FRONTEND_URL', 'http://localhost:3000'),
+      ...config.get<string[]>('CORS_ORIGINS', []),
+    ],
     methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization'],
     credentials: true,

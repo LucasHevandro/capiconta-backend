@@ -11,6 +11,7 @@ import { DebtPaymentsService } from '../debts/debt-payments.service';
 import {
     CategoryKind,
     DebtStatus,
+    PayslipItemKind,
     PayslipItemMode,
     Prisma,
     RecurrenceKind,
@@ -92,6 +93,7 @@ function toRule(item: RecurrenceItemRow): PayslipItemRule {
         amount: item.amount ? item.amount.toNumber() : null,
         percent: item.percent ? item.percent.toNumber() : null,
         debtId: item.debtId,
+        taxFree: item.taxFree,
     };
 }
 
@@ -450,6 +452,8 @@ export class RecurrencesService {
                     ? new Prisma.Decimal(i.percent).dividedBy(HUNDRED).toNumber()
                     : null,
             debtId: i.debtId ?? null,
+            // Só provento fica fora da base; num desconto a marca não tem sentido
+            taxFree: i.kind === PayslipItemKind.EARNING && (i.taxFree ?? false),
         }));
 
         const error = payslipItemsError(items, { dependents: taxDependents });
@@ -494,6 +498,7 @@ export class RecurrencesService {
             amount: item.amount,
             percent: item.percent,
             debtId: item.debtId ?? null,
+            taxFree: item.taxFree ?? false,
             sortOrder,
         };
     }
@@ -692,6 +697,7 @@ export class RecurrencesService {
                         amount: i.amount ? i.amount.toFixed(2) : null,
                         percent: i.percent ? i.percent.times(HUNDRED).toDecimalPlaces(2).toNumber() : null,
                         debt: i.debt,
+                        taxFree: i.taxFree,
                         suggested: formatMoney(suggested?.get(i.id) ?? 0),
                     }))
                     : [],

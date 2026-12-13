@@ -33,6 +33,12 @@ describe('validateEnv', () => {
         expect(validateEnv({ ...valid, PORT: '8080' }).PORT).toBe(8080);
     });
 
+    it('lê as origens extras do CORS, sem espaços nem barra final', () => {
+        const env = validateEnv({ ...valid, CORS_ORIGINS: ' https://capiconta.com.br/ , https://x.vercel.app ' });
+        expect(env.CORS_ORIGINS).toEqual(['https://capiconta.com.br', 'https://x.vercel.app']);
+        expect(validateEnv(valid).CORS_ORIGINS).toEqual([]);
+    });
+
     it('tira a barra final do FRONTEND_URL (o CORS compara o endereço exato)', () => {
         expect(validateEnv({ ...valid, FRONTEND_URL: 'https://capiconta.app/' }).FRONTEND_URL).toBe(
             'https://capiconta.app',
@@ -62,6 +68,7 @@ describe('validateEnv', () => {
         ['banco que não é Postgres', { DATABASE_URL: 'mysql://localhost/capi' }, 'DATABASE_URL deve começar'],
         ['frontend sem protocolo', { FRONTEND_URL: 'localhost:3000' }, 'FRONTEND_URL deve ser um endereço'],
         ['porta inválida', { PORT: '99999' }, 'PORT deve ser um número'],
+        ['origem extra sem protocolo', { CORS_ORIGINS: 'https://capiconta.com.br, capiconta.vercel.app' }, 'CORS_ORIGINS tem um endereço inválido'],
         ['NODE_ENV desconhecido', { NODE_ENV: 'prod' }, 'NODE_ENV deve ser'],
     ])('recusa %s', (_case, overrides, message) => {
         expect(() => validateEnv({ ...valid, ...overrides })).toThrow(message);

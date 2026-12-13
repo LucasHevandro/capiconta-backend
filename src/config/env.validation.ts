@@ -17,6 +17,8 @@ export interface Env {
     EMAIL_FROM: string;
     /** Para onde vão as respostas aos e-mails do app (ex.: contato@…). Sem ele, para o remetente */
     EMAIL_REPLY_TO?: string;
+    /** Outros endereços aceitos pelo CORS além do FRONTEND_URL (prévias da Vercel, domínio sem www) */
+    CORS_ORIGINS: string[];
     /** Notificações push: as três juntas, ou nenhuma (push desligado) */
     VAPID_PUBLIC_KEY?: string;
     VAPID_PRIVATE_KEY?: string;
@@ -68,6 +70,15 @@ export function validateEnv(raw: Record<string, unknown>): Env {
     const frontendUrl = required('FRONTEND_URL');
     if (frontendUrl && !isHttpUrl(frontendUrl)) {
         errors.push(`FRONTEND_URL deve ser um endereço http(s) (atual: "${frontendUrl}").`);
+    }
+
+    // Lista separada por vírgula; vazia = só o FRONTEND_URL
+    const corsOrigins = (read('CORS_ORIGINS') ?? '')
+        .split(',')
+        .map((o) => o.trim().replace(/\/+$/, ''))
+        .filter(Boolean);
+    for (const origin of corsOrigins) {
+        if (!isHttpUrl(origin)) errors.push(`CORS_ORIGINS tem um endereço inválido: "${origin}".`);
     }
 
     const jwtSecret = required('JWT_SECRET');
@@ -128,6 +139,7 @@ export function validateEnv(raw: Record<string, unknown>): Env {
         RESEND_API_KEY: read('RESEND_API_KEY'),
         EMAIL_FROM: read('EMAIL_FROM') ?? 'Capiconta <onboarding@resend.dev>',
         EMAIL_REPLY_TO: read('EMAIL_REPLY_TO'),
+        CORS_ORIGINS: corsOrigins,
         VAPID_PUBLIC_KEY: vapidPublic,
         VAPID_PRIVATE_KEY: vapidPrivate,
         VAPID_SUBJECT: vapidSubject,
