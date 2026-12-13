@@ -1,4 +1,5 @@
-import { Body, Controller, Delete, HttpCode, HttpStatus, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, HttpCode, HttpStatus, Patch, Post, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -12,6 +13,7 @@ import {
     UpdateProfileDto,
 } from './dto/profile.dto';
 import { ProfileService } from './profile.service';
+import { exportFileName } from './data-export';
 
 @ApiTags('Conta')
 @Controller('auth')
@@ -58,6 +60,16 @@ export class ProfileController {
     @ApiOperation({ summary: 'Encerra as sessões dos outros aparelhos' })
     revokeOthers(@CurrentUser('id') userId: string, @Body() dto: RevokeOtherSessionsDto) {
         return this.profile.revokeOtherSessions(userId, dto.refreshToken);
+    }
+
+    @Get('me/export')
+    @Throttle({ default: { limit: 5, ttl: 60_000 } })
+    @Header('Cache-Control', 'no-store')
+    @ApiBearerAuth()
+    @ApiOperation({ summary: 'Baixa todos os dados da conta num arquivo JSON' })
+    async exportData(@CurrentUser('id') userId: string, @Res({ passthrough: true }) res: Response) {
+        res.setHeader('Content-Disposition', `attachment; filename="${exportFileName(new Date())}"`);
+        return this.profile.exportData(userId);
     }
 
     @Delete('me')
