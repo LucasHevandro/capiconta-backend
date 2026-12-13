@@ -22,6 +22,8 @@ model User {
   salaryDay    Int?      @map("salary_day") // dia que começa o "mês financeiro" (1–28)
   remindedOn   DateTime? @map("reminded_on") @db.Date // último dia em que o lembrete diário foi enviado
   onboardedAt  DateTime? @map("onboarded_at") // concluiu ou pulou o onboarding; null = ainda não passou por ele
+  monthlySummary Boolean @default(true) @map("monthly_summary") // resumo do mês por e-mail e notificação
+  summarySentFor String? @map("summary_sent_for") // AAAA-MM do último resumo enviado
   createdAt    DateTime  @default(now()) @map("created_at")
   updatedAt    DateTime  @updatedAt @map("updated_at")
 

@@ -78,6 +78,25 @@ export class EmailService {
         return this.send(to, 'Pedido de troca de e-mail na Capiconta', html);
     }
 
+    /** Resumo do mês que fechou; o link leva aos relatórios. */
+    async sendMonthlySummary(to: string, name: string, summary: { subject: string; headline: string; highlights: string[] }) {
+        const url = `${this.frontendUrl}/relatorios`;
+        const items = summary.highlights.map((h) => `<li style="margin:0 0 8px">${this.escape(h)}</li>`).join('');
+        const html = `
+      <div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;color:#15201C">
+        <p style="margin:0 0 4px;color:#5B6762">Oi, ${this.escape(name)}!</p>
+        <h2 style="margin:0 0 16px">${this.escape(summary.headline)}</h2>
+        <ul style="padding-left:20px;margin:0 0 24px">${items}</ul>
+        <p style="margin:0 0 24px">
+          <a href="${url}" style="background:#12221D;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:600">
+            Ver o relatório completo
+          </a>
+        </p>
+        <p style="font-size:13px;color:#5B6762">Para não receber mais este resumo, desligue em Configurações › Lembretes.</p>
+      </div>`;
+        return this.send(to, summary.subject, html);
+    }
+
     private async send(to: string, subject: string, html: string, link?: string) {
         if (!this.resend) {
             // O link de redefinição leva o token: em produção ele nunca vai para o log,

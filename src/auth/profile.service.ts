@@ -29,7 +29,7 @@ export class ProfileService {
     async update(userId: string, dto: UpdateProfileDto) {
         await this.prisma.user.update({
             where: { id: userId },
-            data: { name: dto.name?.trim(), salaryDay: dto.salaryDay },
+            data: { name: dto.name?.trim(), salaryDay: dto.salaryDay, monthlySummary: dto.monthlySummary },
         });
         return this.auth.me(userId);
     }

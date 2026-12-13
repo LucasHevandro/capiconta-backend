@@ -11,9 +11,9 @@ const toDay = (d: Date) => d.toISOString().slice(0, 10);
 export class ReportsService {
     constructor(private prisma: PrismaService) { }
 
-    /** Entradas, saídas e gasto por categoria nos últimos meses (só o que já foi pago). */
-    async monthly(userId: string, count = 12) {
-        const months = monthsEndingAt(currentMonth(), count);
+    /** Entradas, saídas e gasto por categoria nos últimos meses (só o que já foi pago), até `last`. */
+    async monthly(userId: string, count = 12, last = currentMonth()) {
+        const months = monthsEndingAt(last, count);
         const txs = await this.paidTransactions(userId, `${months[0]}-01`, monthEnd(months[months.length - 1]));
         const totals = monthlyTotals(txs, months);
         const categories = await this.categoryMap(userId, totals.categories.map((c) => c.categoryId));

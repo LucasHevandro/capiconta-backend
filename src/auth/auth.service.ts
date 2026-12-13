@@ -25,6 +25,7 @@ const USER_PUBLIC_SELECT = {
     avatarUrl: true,
     salaryDay: true,
     onboardedAt: true,
+    monthlySummary: true,
     createdAt: true,
 } as const;
 
@@ -350,6 +351,7 @@ export class AuthService {
         avatarUrl: string | null;
         salaryDay: number | null;
         onboardedAt: Date | null;
+        monthlySummary: boolean;
         passwordHash: string | null;
     }) {
         return {
@@ -359,6 +361,7 @@ export class AuthService {
             avatarUrl: user.avatarUrl,
             salaryDay: user.salaryDay,
             onboardedAt: user.onboardedAt,
+            monthlySummary: user.monthlySummary,
             /** Conta só do Google não tem senha: a tela mostra "Criar senha" */
             hasPassword: user.passwordHash !== null,
         };
