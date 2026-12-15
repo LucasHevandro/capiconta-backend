@@ -43,19 +43,19 @@ async function bootstrap() {
   );
 
   // Documentação só fora de produção: em produção ela expunha todas as rotas e DTOs
-  if (!isProduction) {
-    const swagger = new DocumentBuilder()
-      .setTitle('Capiconta API')
-      .setDescription('API de controle financeiro pessoal')
-      .setVersion('1.0')
-      .addBearerAuth()
-      .build();
-    SwaggerModule.setup(
-      'api/docs',
-      app,
-      SwaggerModule.createDocument(app, swagger),
-    );
-  }
+  //if (!isProduction) {
+  const swagger = new DocumentBuilder()
+    .setTitle('Capiconta API')
+    .setDescription('API de controle financeiro pessoal')
+    .setVersion('1.0')
+    .addBearerAuth()
+    .build();
+  SwaggerModule.setup(
+    'api/docs',
+    app,
+    SwaggerModule.createDocument(app, swagger),
+  );
+  //}
 
   const port = config.get<number>('PORT', 3333);
   await app.listen(port, '0.0.0.0');
