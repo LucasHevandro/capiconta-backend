@@ -38,11 +38,31 @@ model User {
   emailChangeTokens   EmailChangeToken[]
   refreshTokens       RefreshToken[]
   pushSubscriptions   PushSubscription[]
+  apiKeys             ApiKey[]
   investments         Investment[]
   portfolioSnapshots  PortfolioSnapshot[]
   portfolioTargets    PortfolioTarget[]
 
   @@map("users")
+}
+
+/// Chave de API para agentes e integrações: autentica como o usuário, só nas rotas
+/// liberadas e com os escopos escolhidos. Guardada só como hash; revogar não apaga.
+model ApiKey {
+  id         String    @id @default(uuid())
+  userId     String    @map("user_id")
+  name       String
+  prefix     String // começo da chave, para reconhecer na lista (cpk_xxxxxxxx)
+  hash       String    @unique // SHA-256 da chave inteira
+  scopes     String[] // read, write
+  lastUsedAt DateTime? @map("last_used_at")
+  revokedAt  DateTime? @map("revoked_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("api_keys")
 }
 
 /// Aparelho que recebe os lembretes (PushSubscription do navegador)

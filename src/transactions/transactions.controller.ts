@@ -18,6 +18,7 @@ import {
     ApiOperation,
     ApiTags,
 } from '@nestjs/swagger';
+import { AllowApiKey } from '../api-keys/allow-api-key.decorator';
 import { Throttle } from '@nestjs/throttler';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { TransactionsService } from './transactions.service';
@@ -32,6 +33,7 @@ import { TransactionScopeQueryDto } from './dto/transaction-scope-query.dto';
 
 @ApiTags('Lançamentos')
 @ApiBearerAuth()
+@AllowApiKey() // aceita chave de API (agentes), com escopos read/write
 @Controller('transactions')
 export class TransactionsController {
     constructor(private transactions: TransactionsService) { }

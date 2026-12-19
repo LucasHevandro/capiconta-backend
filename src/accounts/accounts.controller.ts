@@ -17,6 +17,7 @@ import {
     ApiOperation,
     ApiTags,
 } from '@nestjs/swagger';
+import { AllowApiKey } from '../api-keys/allow-api-key.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { AccountsService } from './accounts.service';
 import { CreateAccountDto } from './dto/create-account.dto';
@@ -25,6 +26,7 @@ import { ListAccountsQueryDto } from './dto/list-accounts-query.dto';
 
 @ApiTags('Contas')
 @ApiBearerAuth()
+@AllowApiKey() // aceita chave de API (agentes), com escopos read/write
 @Controller('accounts')
 export class AccountsController {
     constructor(private accounts: AccountsService) { }
