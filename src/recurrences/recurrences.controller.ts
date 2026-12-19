@@ -17,6 +17,7 @@ import {
     ApiOperation,
     ApiTags,
 } from '@nestjs/swagger';
+import { AllowApiKey } from '../api-keys/allow-api-key.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { MonthQueryDto } from '../transactions/dto/list-transactions-query.dto';
 import { RecurrencesService } from './recurrences.service';
@@ -26,6 +27,7 @@ import { PayRecurrenceDto, RequiredMonthQueryDto } from './dto/pay-recurrence.dt
 
 @ApiTags('Contas fixas')
 @ApiBearerAuth()
+@AllowApiKey() // aceita chave de API (agentes), com escopos read/write
 @Controller('recurrences')
 export class RecurrencesController {
     constructor(private recurrences: RecurrencesService) { }

@@ -17,6 +17,7 @@ import {
     ApiOperation,
     ApiTags,
 } from '@nestjs/swagger';
+import { AllowApiKey } from '../api-keys/allow-api-key.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { CategoriesService } from './categories.service';
 import { CreateCategoryDto } from './dto/create-category.dto';
@@ -25,6 +26,7 @@ import { ListCategoriesQueryDto } from './dto/list-categories-query.dto';
 
 @ApiTags('Categorias')
 @ApiBearerAuth()
+@AllowApiKey() // aceita chave de API (agentes), com escopos read/write
 @Controller('categories')
 export class CategoriesController {
     constructor(private categories: CategoriesService) { }

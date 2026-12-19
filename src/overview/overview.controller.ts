@@ -1,10 +1,12 @@
 import { Controller, Get } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { AllowApiKey } from '../api-keys/allow-api-key.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { OverviewService } from './overview.service';
 
 @ApiTags('Visão geral')
 @ApiBearerAuth()
+@AllowApiKey() // aceita chave de API (agentes), com escopos read/write
 @Controller('overview')
 export class OverviewController {
     constructor(private overview: OverviewService) { }

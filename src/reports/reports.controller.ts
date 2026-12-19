@@ -1,11 +1,13 @@
 import { Controller, Get, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { AllowApiKey } from '../api-keys/allow-api-key.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { MonthsQueryDto, YearQueryDto } from './dto/reports-query.dto';
 import { ReportsService } from './reports.service';
 
 @ApiTags('Relatórios')
 @ApiBearerAuth()
+@AllowApiKey() // aceita chave de API (agentes), com escopos read/write
 @Controller('reports')
 export class ReportsController {
     constructor(private reports: ReportsService) { }

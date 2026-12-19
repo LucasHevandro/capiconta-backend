@@ -9,6 +9,7 @@ import {
     Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
+import { AllowApiKey } from '../api-keys/allow-api-key.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { MonthQueryDto } from '../transactions/dto/list-transactions-query.dto';
 import { BudgetsService } from './budgets.service';
@@ -16,6 +17,7 @@ import { SetBudgetDto } from './dto/set-budget.dto';
 
 @ApiTags('Orçamento')
 @ApiBearerAuth()
+@AllowApiKey() // aceita chave de API (agentes), com escopos read/write
 @Controller('budgets')
 export class BudgetsController {
     constructor(private budgets: BudgetsService) { }
