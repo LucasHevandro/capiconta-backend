@@ -61,6 +61,7 @@ export class ApiKeysService {
             where: { hash: hashApiKey(key) },
             select: { id: true, scopes: true, revokedAt: true, lastUsedAt: true, user: { select: API_KEY_USER } },
         });
+
         if (!found || found.revokedAt) return null;
         this.touch(found.id, found.lastUsedAt);
         return { user: found.user, apiKey: { id: found.id, scopes: found.scopes as ApiKeyScope[] } };
